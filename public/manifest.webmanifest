@@ -1,0 +1,9 @@
+{
+  "name": "Wordling Island",
+  "short_name": "Wordling",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#FFF9EC",
+  "theme_color": "#7EC8E3"
+}

@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+:root {
+  --bg-cream: #fff9ec;
+  --sky-soft: #bde6f9;
+  --meadow-mint: #b7e4c7;
+  --sunny-gold: #ffd166;
+  --coral-soft: #ff8a7a;
+  --plum-ink: #382c4e;
+  --card-white: #ffffff;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
+  background-color: var(--bg-cream);
+  color: var(--plum-ink);
+  font-family: "Nunito", "Quicksand", "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif;
+}
+
+@keyframes gentle-bounce {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+
+@keyframes hand-guide {
+  0%, 100% { transform: translate(0, 0) scale(1); opacity: 0.95; }
+  50% { transform: translate(18px, -12px) scale(0.92); opacity: 1; }
+}
+
+.animate-gentle-bounce {
+  animation: gentle-bounce 2.2s ease-in-out infinite;
+}
+
+.animate-hand-guide {
+  animation: hand-guide 1.4s ease-in-out infinite;
+}
