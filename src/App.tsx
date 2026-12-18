@@ -1,12 +1,45 @@
+import { useEffect, useState } from 'react';
 import { SafePlayStage } from './core/layout/SafePlayStage';
+import { GameProvider, useGame } from './state/GameContext';
+import { HomeMapScreen, type AppRoute } from './features/homeMap/HomeMapScreen';
+import { StickerBookScreen } from './features/stickerBook/StickerBookScreen';
+import { sfxEngine } from './core/audio/sfxEngine';
+import { voiceEngine } from './core/audio/voiceEngine';
 
-export function App() {
+function AppShell() {
+  const [route, setRoute] = useState<AppRoute>({ name: 'home' });
+  const { state } = useGame();
+
+  useEffect(() => {
+    sfxEngine.setEnabled(state.soundEnabled);
+    voiceEngine.setEnabled(state.voiceEnabled);
+  }, [state.soundEnabled, state.voiceEnabled]);
+
+  useEffect(() => {
+    const unlock = () => {
+      sfxEngine.unlock();
+      voiceEngine.unlock();
+    };
+    window.addEventListener('pointerdown', unlock, { once: true });
+    return () => window.removeEventListener('pointerdown', unlock);
+  }, []);
+
   return (
     <SafePlayStage>
-      <div className="flex-1 flex items-center justify-center text-2xl font-extrabold">
-        Wordling Island
-      </div>
+      {route.name === 'home' && <HomeMapScreen onNavigate={setRoute} />}
+      {route.name === 'sticker-book' && (
+        <StickerBookScreen onBack={() => setRoute({ name: 'home' })} />
+      )}
     </SafePlayStage>
+  );
+}
+
+/** Root Wordling Island application wrapped in global game progress state. */
+export function App() {
+  return (
+    <GameProvider>
+      <AppShell />
+    </GameProvider>
   );
 }
 
