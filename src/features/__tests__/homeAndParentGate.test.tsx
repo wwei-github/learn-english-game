@@ -110,13 +110,13 @@ describe('HomeMap & ParentGate', () => {
     expect(screen.getByTestId('art-apple')).toBeInTheDocument();
   });
 
-  it('shows a Map back button fallback for unhandled routes instead of a blank screen', () => {
+  it('navigates into TreehouseScreen and returns cleanly to HomeMap', () => {
     window.localStorage.clear();
     render(<App />);
 
     fireEvent.click(screen.getByText('🏡 Treehouse'));
+    expect(screen.getByTestId('treehouse-stage')).toBeInTheDocument();
     const backBtn = screen.getByRole('button', { name: /← Map/ });
-    expect(backBtn).toBeInTheDocument();
 
     fireEvent.click(backBtn);
     expect(screen.getByTestId('hud-mastered-count')).toBeInTheDocument();

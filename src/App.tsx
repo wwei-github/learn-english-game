@@ -6,7 +6,7 @@ import { StickerBookScreen } from './features/stickerBook/StickerBookScreen';
 import { FeedMonsterGame } from './features/games/feedMonster/FeedMonsterGame';
 import { WordTrainGame } from './features/games/wordTrain/WordTrainGame';
 import { BubblePopGame } from './features/games/bubblePop/BubblePopGame';
-import { StorybookButton } from './shared/components/StorybookButton';
+import { TreehouseScreen } from './features/treehouse/TreehouseScreen';
 import { sfxEngine } from './core/audio/sfxEngine';
 import { voiceEngine } from './core/audio/voiceEngine';
 
@@ -40,19 +40,11 @@ function AppShell() {
       {route.name === 'bubble-pop' && (
         <BubblePopGame islandId={route.islandId} onBack={() => setRoute({ name: 'home' })} />
       )}
+      {route.name === 'treehouse' && (
+        <TreehouseScreen onBack={() => setRoute({ name: 'home' })} />
+      )}
       {route.name === 'sticker-book' && (
         <StickerBookScreen onBack={() => setRoute({ name: 'home' })} />
-      )}
-      {route.name === 'treehouse' && (
-        <div
-          data-testid="route-fallback"
-          className="flex-1 flex flex-col items-center justify-center gap-4"
-        >
-          <div className="text-5xl">🏝️</div>
-          <StorybookButton color="#FFE066" onClick={() => setRoute({ name: 'home' })}>
-            <span>← Map</span>
-          </StorybookButton>
-        </div>
       )}
     </SafePlayStage>
   );
