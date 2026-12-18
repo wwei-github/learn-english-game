@@ -167,4 +167,117 @@ describe('FeedMonster', () => {
     fireEvent.click(screen.getByText('Back to Map'));
     expect(screen.getByTestId('hud-mastered-count')).toBeInTheDocument();
   });
+
+  it('matches targetCount === 2 with plural spokenOrder in Tier 2 and Tier 3', () => {
+    const tier1Prompts = generateFeedMonsterPrompts('fruit-meadow', 1, {}, 5);
+    for (const p of tier1Prompts) {
+      expect(p.targetCount).toBe(1);
+      expect(p.spokenOrder).toBe(`I want ${p.targetWord.article} ${p.targetWord.word}!`);
+    }
+
+    const tier2Prompts = generateFeedMonsterPrompts('fruit-meadow', 2, {}, 5);
+    for (const p of tier2Prompts) {
+      expect(p.targetCount).toBe(2);
+      expect(p.spokenOrder).toBe(`Give me 2 ${p.targetWord.plural}!`);
+    }
+
+    const tier3Prompts = generateFeedMonsterPrompts('fruit-meadow', 3, {}, 5);
+    for (const p of tier3Prompts) {
+      expect(p.targetCount).toBe(2);
+      expect(p.spokenOrder).toBe(`Give me 2 ${p.targetWord.plural}, please!`);
+    }
+  });
+
+  it('keeps initial 3s onboarding hint separate from 4s idle hint and marks unassisted first-try tap as box 1', () => {
+    vi.useFakeTimers();
+    window.localStorage.clear();
+    render(
+      <GameProvider>
+        <FeedMonsterGame islandId="fruit-meadow" onBack={() => {}} />
+      </GameProvider>
+    );
+
+    // Dismiss WarmIntroCard for index 0 word
+    fireEvent.click(screen.getByTestId('warm-intro-go'));
+    expect(screen.getByTestId('animated-hand-hint')).toBeInTheDocument();
+
+    // Tap target immediately while initial onboarding hint is showing (< 3s)
+    const orderText = screen.getByTestId('monster-speech-bubble').textContent ?? '';
+    const targetBtn = screen.getAllByTestId(/^food-option-/).find((btn) => {
+      const id = btn.getAttribute('data-testid')?.replace('food-option-', '') ?? '';
+      return orderText.toLowerCase().includes(id);
+    });
+    expect(targetBtn).toBeDefined();
+    const targetId = targetBtn!.getAttribute('data-testid')!.replace('food-option-', '');
+
+    fireEvent.click(targetBtn!);
+    // Immediate unassisted first-try tap promotes box 0 -> box 1 (assisted: false)
+    expect(loadProgressState().wordMastery[targetId]?.box).toBe(1);
+  });
+
+  it('auto-hides initial hint after 3s, shows 4s idle hint (assisted: true), and clears idle timer on round end', () => {
+    vi.useFakeTimers();
+    const seeded = createDefaultProgressState();
+    for (const id of ['apple', 'banana', 'orange', 'pear', 'grape']) {
+      seeded.wordMastery[id] = {
+        ...createInitialMastery(id),
+        box: 1,
+        nextReviewAt: 0, // due immediately so unassisted promotes to box 2
+      };
+    }
+    saveProgressState(seeded);
+
+    render(
+      <GameProvider>
+        <FeedMonsterGame islandId="fruit-meadow" onBack={() => {}} />
+      </GameProvider>
+    );
+
+    // Initial onboarding hint visible at t=0 on index 0
+    expect(screen.getByTestId('animated-hand-hint')).toBeInTheDocument();
+
+    // Auto-hides after 3s
+    act(() => {
+      vi.advanceTimersByTime(3100);
+    });
+    expect(screen.queryByTestId('animated-hand-hint')).not.toBeInTheDocument();
+
+    // 4s idle hint fires after 4000ms total
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId('animated-hand-hint')).toBeInTheDocument();
+
+    // Tapping target after 4s idle hint sets assisted: true -> does NOT promote box 1 -> box 2
+    const orderText = screen.getByTestId('monster-speech-bubble').textContent ?? '';
+    const targetBtn = screen.getAllByTestId(/^food-option-/).find((btn) => {
+      const id = btn.getAttribute('data-testid')?.replace('food-option-', '') ?? '';
+      return orderText.toLowerCase().includes(id);
+    });
+    expect(targetBtn).toBeDefined();
+    const firstId = targetBtn!.getAttribute('data-testid')!.replace('food-option-', '');
+    fireEvent.click(targetBtn!);
+    expect(loadProgressState().wordMastery[firstId]?.box).toBe(1);
+
+    // Finish remaining 4 prompts
+    for (let step = 1; step < 5; step++) {
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      const stepOrder = screen.getByTestId('monster-speech-bubble').textContent ?? '';
+      const stepTarget = screen.getAllByTestId(/^food-option-/).find((btn) => {
+        const id = btn.getAttribute('data-testid')?.replace('food-option-', '') ?? '';
+        return stepOrder.toLowerCase().includes(id);
+      });
+      expect(stepTarget).toBeDefined();
+      fireEvent.click(stepTarget!);
+    }
+
+    expect(screen.getByTestId('round-summary')).toBeInTheDocument();
+    // Advance past 4s after doneStars is set: idleTimer must have been cleared
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.queryByTestId('animated-hand-hint')).not.toBeInTheDocument();
+  });
 });

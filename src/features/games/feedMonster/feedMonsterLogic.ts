@@ -34,7 +34,7 @@ export function generateFeedMonsterPrompts(
         ? `I want ${targetWord.article} ${targetWord.word}!`
         : tier === 2
         ? `Give me ${targetCount} ${targetWord.plural}!`
-        : `Give me the ${targetWord.word}, please!`;
+        : `Give me ${targetCount} ${targetWord.plural}, please!`;
     return { targetWord, targetCount, spokenOrder, options };
   });
 }

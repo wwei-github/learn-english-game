@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { generateFeedMonsterPrompts, type MonsterPrompt } from './feedMonsterLogic';
 import { useGame } from '../../../state/GameContext';
 import { CharacterIllustration, WordIllustration } from '../../../shared/art/WordIllustration';
@@ -33,23 +33,49 @@ export function FeedMonsterGame({
   const [seenIntroIds, setSeenIntroIds] = useState<Record<string, boolean>>({});
   const [mood, setMood] = useState<'idle' | 'happy' | 'burp'>('idle');
   const [bubbleText, setBubbleText] = useState('');
-  const [showHint, setShowHint] = useState(true);
+  const [onboardingHint, setOnboardingHint] = useState(false);
+  const [idleHintActive, setIdleHintActive] = useState(false);
   const [doneStars, setDoneStars] = useState<number | null>(null);
 
   const idleTimer = useRef<number | null>(null);
+  const onboardingTimer = useRef<number | null>(null);
   const advanceTimer = useRef<number | null>(null);
   const burpTimer = useRef<number | null>(null);
   const isAdvancingRef = useRef(false);
+  const idleHintUsedRef = useRef(false);
 
   const current = queue[index];
 
+  const clearIdleTimer = useCallback(() => {
+    if (idleTimer.current) {
+      window.clearTimeout(idleTimer.current);
+      idleTimer.current = null;
+    }
+  }, []);
+
+  const clearOnboardingTimer = useCallback(() => {
+    if (onboardingTimer.current) {
+      window.clearTimeout(onboardingTimer.current);
+      onboardingTimer.current = null;
+    }
+  }, []);
+
+  const scheduleIdleHint = useCallback(() => {
+    clearIdleTimer();
+    idleTimer.current = window.setTimeout(() => {
+      idleHintUsedRef.current = true;
+      setIdleHintActive(true);
+    }, 4000);
+  }, [clearIdleTimer]);
+
   useEffect(() => {
     return () => {
-      if (idleTimer.current) window.clearTimeout(idleTimer.current);
+      clearIdleTimer();
+      clearOnboardingTimer();
       if (advanceTimer.current) window.clearTimeout(advanceTimer.current);
       if (burpTimer.current) window.clearTimeout(burpTimer.current);
     };
-  }, []);
+  }, [clearIdleTimer, clearOnboardingTimer]);
 
   useEffect(() => {
     if (!current) return;
@@ -58,19 +84,31 @@ export function FeedMonsterGame({
     const isBrandNew = !rec || rec.box === 0;
     if (isBrandNew && !seenIntroIds[current.targetWord.id] && !current.isRetry) {
       setIntroWordId(current.targetWord.id);
+      setOnboardingHint(false);
+      setIdleHintActive(false);
+      clearIdleTimer();
+      clearOnboardingTimer();
       return;
     }
     setIntroWordId(null);
     setBubbleText(current.spokenOrder);
     void voiceEngine.speakText(current.spokenOrder);
-    setShowHint(index === 0);
-    if (idleTimer.current) window.clearTimeout(idleTimer.current);
-    idleTimer.current = window.setTimeout(() => setShowHint(true), 4000);
+    idleHintUsedRef.current = false;
+    setIdleHintActive(false);
+    clearOnboardingTimer();
+    if (index === 0) {
+      setOnboardingHint(true);
+      onboardingTimer.current = window.setTimeout(() => setOnboardingHint(false), 3000);
+    } else {
+      setOnboardingHint(false);
+    }
+    scheduleIdleHint();
     return () => {
-      if (idleTimer.current) window.clearTimeout(idleTimer.current);
+      clearIdleTimer();
+      clearOnboardingTimer();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [index, current, seenIntroIds]);
+  }, [index, current, seenIntroIds, clearIdleTimer, clearOnboardingTimer, scheduleIdleHint]);
 
   const visibleOptions = useMemo(() => {
     if (!current) return [];
@@ -81,14 +119,16 @@ export function FeedMonsterGame({
 
   const handleFeed = (item: WordItem) => {
     if (!current || doneStars !== null || introWordId !== null || isAdvancingRef.current) return;
-    setShowHint(false);
+    clearOnboardingTimer();
+    setOnboardingHint(false);
 
     if (item.id === current.targetWord.id) {
       sfxEngine.play('chime');
       setMood('happy');
       const nextFed = fedCount + 1;
       if (nextFed >= current.targetCount) {
-        const assisted = showHint || missesOnCurrent >= 2;
+        clearIdleTimer();
+        const assisted = idleHintActive || idleHintUsedRef.current || missesOnCurrent >= 2;
         const firstTry = !current.isRetry && missesOnCurrent === 0;
         dispatch({
           type: 'RECORD_WORD_RESULT',
@@ -100,6 +140,7 @@ export function FeedMonsterGame({
           skillTag: 'listening',
         });
         if (index + 1 >= queue.length) {
+          clearIdleTimer();
           dispatch({ type: 'ADD_STARS', amount: 4 });
           sfxEngine.play('fanfare');
           setDoneStars(4);
@@ -115,10 +156,14 @@ export function FeedMonsterGame({
         }
       } else {
         setFedCount(nextFed);
+        setIdleHintActive(false);
+        scheduleIdleHint();
       }
     } else {
       sfxEngine.play('burp');
       setMood('burp');
+      setIdleHintActive(false);
+      scheduleIdleHint();
       const nextMisses = missesOnCurrent + 1;
       setMissesOnCurrent(nextMisses);
       if (nextMisses === 1 && !current.isRetry) {
@@ -195,7 +240,7 @@ export function FeedMonsterGame({
                   {state.selectedTier > 1 && <span className="font-black text-sm">{opt.word}</span>}
                   {idx === 0 && (
                     <div className="absolute -bottom-3 -right-3">
-                      <AnimatedHandHint visible={showHint} />
+                      <AnimatedHandHint visible={onboardingHint || idleHintActive} />
                     </div>
                   )}
                 </button>
