@@ -49,6 +49,18 @@ export function createDefaultProgressState(): ProgressState {
   };
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readBoolean(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+function readArray<T>(value: unknown, fallback: T[]): T[] {
+  return Array.isArray(value) ? (value as T[]) : fallback;
+}
+
 /** Loads persisted progress from Storage, falling back safely on missing or corrupt data. */
 export function loadProgressState(
   storage: Storage | undefined = typeof window !== 'undefined' ? window.localStorage : undefined
@@ -57,11 +69,45 @@ export function loadProgressState(
   try {
     const raw = storage.getItem(STORAGE_KEY);
     if (!raw) return createDefaultProgressState();
-    const parsed = JSON.parse(raw) as Partial<ProgressState>;
-    if (!parsed || parsed.schemaVersion !== PROGRESS_SCHEMA_VERSION) {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isPlainObject(parsed) || parsed.schemaVersion !== PROGRESS_SCHEMA_VERSION) {
       return createDefaultProgressState();
     }
-    return { ...createDefaultProgressState(), ...parsed };
+    const defaults = createDefaultProgressState();
+    const selectedTier =
+      parsed.selectedTier === 1 || parsed.selectedTier === 2 || parsed.selectedTier === 3
+        ? parsed.selectedTier
+        : defaults.selectedTier;
+    const totalStars =
+      typeof parsed.totalStars === 'number' &&
+      Number.isFinite(parsed.totalStars) &&
+      parsed.totalStars >= 0
+        ? parsed.totalStars
+        : defaults.totalStars;
+
+    return {
+      schemaVersion: PROGRESS_SCHEMA_VERSION,
+      selectedTier,
+      totalStars,
+      parentUnlockAll: readBoolean(parsed.parentUnlockAll, defaults.parentUnlockAll),
+      sillyModeEnabled: readBoolean(parsed.sillyModeEnabled, defaults.sillyModeEnabled),
+      soundEnabled: readBoolean(parsed.soundEnabled, defaults.soundEnabled),
+      voiceEnabled: readBoolean(parsed.voiceEnabled, defaults.voiceEnabled),
+      wordMastery: isPlainObject(parsed.wordMastery)
+        ? (parsed.wordMastery as Record<string, MasteryRecord>)
+        : defaults.wordMastery,
+      unlockedStickers: readArray<string>(parsed.unlockedStickers, defaults.unlockedStickers),
+      unlockedPets: readArray<string>(parsed.unlockedPets, defaults.unlockedPets),
+      unlockedFurniture: readArray<string>(parsed.unlockedFurniture, defaults.unlockedFurniture),
+      completedTrainIslands: readArray<IslandId>(
+        parsed.completedTrainIslands,
+        defaults.completedTrainIslands
+      ),
+      treehouseLayout: readArray<TreehousePlacement>(
+        parsed.treehouseLayout,
+        defaults.treehouseLayout
+      ),
+    };
   } catch {
     return createDefaultProgressState();
   }

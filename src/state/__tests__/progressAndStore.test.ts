@@ -35,6 +35,42 @@ describe('progressStore', () => {
     expect(loadProgressState(fakeStorage).totalStars).toBe(15);
     expect(loadProgressState(fakeStorage).selectedTier).toBe(2);
   });
+
+  it('falls back to defaults on schemaVersion mismatch', () => {
+    const fakeStorage = {
+      getItem: () => JSON.stringify({ schemaVersion: 99, totalStars: 50 }),
+      setItem: () => {},
+    } as unknown as Storage;
+    expect(loadProgressState(fakeStorage)).toEqual(createDefaultProgressState());
+  });
+
+  it('sanitizes malformed field types per field when schemaVersion matches', () => {
+    const defaults = createDefaultProgressState();
+    const fakeStorage = {
+      getItem: () =>
+        JSON.stringify({
+          schemaVersion: 1,
+          selectedTier: 99,
+          totalStars: 'bad',
+          parentUnlockAll: 'yes',
+          sillyModeEnabled: 1,
+          soundEnabled: null,
+          voiceEnabled: false,
+          wordMastery: null,
+          unlockedStickers: null,
+          unlockedPets: 'pet-fox',
+          unlockedFurniture: { a: 1 },
+          completedTrainIslands: null,
+          treehouseLayout: 'bad',
+        }),
+      setItem: () => {},
+    } as unknown as Storage;
+    const loaded = loadProgressState(fakeStorage);
+    expect(loaded).toEqual({
+      ...defaults,
+      voiceEnabled: false,
+    });
+  });
 });
 
 describe('progressReducer', () => {
