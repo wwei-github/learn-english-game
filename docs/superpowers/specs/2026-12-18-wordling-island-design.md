@@ -35,7 +35,7 @@
    - Android、iOS、iPadOS 三端统一锁定横屏方向，提供宽画幅绘本构图与适合双手/双人共玩的稳定交互空间。
 7. **全英文家长门（Parent Gate）**
    - 角落设置低存在感齿轮按钮，需**长按 3 秒**或答对随机基础算术题（如 `3 + 4 = ?`）才可进入。
-   - 家长门内仅使用直观图标与极简英文标签：`Parents`、`Level 1 / Level 2 / Level 3`、`Unlock All`、`Sound`、`Voice`、`Reset Progress`。
+   - 家长门内仅使用直观图标与极简英文标签：`Parents`、`Level 1 / Level 2 / Level 3`、`Unlock All`、`Sound`、`Voice`、`Reset Progress`，并展示真实掌握度总览（`Mastered: X / 60`、`Learning: Y`、`Due: Z` 及分岛掌握数）。
 
 ---
 
@@ -66,15 +66,25 @@
      - Tier 2：`The cat is under the bed.`, `The frog is on the box.`
      - Tier 3：`Where is the rabbit?`, `The dog is jumping on the sofa.`, `The bird played in the room.`
 
-### 2.3 隐形艾宾浩斯复习机制（Leitner Box 算法）
-- 后台为每个 `wordId` 与 `grammarPatternId` 维护一套 **Leitner 掌握状态**并本地持久化：
-  - `box`: `0 (New)` → `1 (Learning)` → `2 (Familiar)` → `3 (Mastered)`
-  - `nextReviewAt`: 基于当前箱子等级计算的下次复习时间戳（例如 Box 0 立即复习、Box 1 间隔 12 小时、Box 2 间隔 2 天、Box 3 间隔 7 天）。
-  - `correctCount` / `attemptCount`: 用于计算熟练度与贴纸点亮。
-- **游戏化复习呈现**：不存在传统“错题本”或“复习打卡列表”。到期需复习的词会自动提高权重，化身为：
-  - **Feed the Monster** 中怪兽今天最想点的菜；
-  - **Word Train** 中优先出现的主语或介词车厢；
-  - **Treehouse** 中宠物气泡提示想要的互动道具。
+### 2.3 5 级真掌握状态机（True Mastery）与螺旋复习闭环
+对标多邻国 / Lingokids 等成熟儿童语言产品，系统采用 **“5 级间隔掌握状态机（Box 0–4）+ 4 大教研级出题规则”**，区分“当场点亮贴纸”与“真正长时完全掌握”：
+
+1. **5 级掌握状态机（`Box 0` – `Box 4`）**
+   - **`Box 0 (New)`**：未学词，贴纸显示灰色剪影 + `🔒`。首次在游戏中遇到时，先弹出 **1.5 秒 `"Say Hi!"` 微引入卡**（高清大图 + 标准发音，轻点即可进题），绝不盲猜。
+   - **`Box 1 (Learning)`**：当局首次无提示独立答对 1 次 → **立即点亮彩色贴纸**（给予即时成就感），下次复习间隔 **12 小时**。
+   - **`Box 2 (Familiar)`**：间隔 `≥ 12h` 后再次无提示一次答对 → 彩色贴纸 + `⭐`，下次复习间隔 **3 天**。
+   - **`Box 3 (Strong)`**：间隔 `≥ 3d` 后再次无提示一次答对 → 彩色贴纸 + `⭐⭐`，下次复习间隔 **7 天**。
+   - **`Box 4 (Mastered 👑)`**：间隔 `≥ 7d` 再次无提示一次答对，**且满足对应分级的跨玩法/跨技能条件** → 升级为 **金色皇冠贴纸 👑**（计入 `Mastered X / 60`），进入 **14–30 天**低频保鲜期：
+     - **Tier 1**：在至少 **2 种不同玩法**（如 `Feed the Monster` + `Bubble Pop`）中独立答对。
+     - **Tier 2**：除听音辨图外，至少通过 1 次**自然拼读补全（Phonics）**或**造句语境（Word Train）**。
+     - **Tier 3**：包含**完整拼写输出（Spelling）**与**造句语法语境（Grammar）**。
+2. **三大提取质量与保鲜规则**
+   - **同日不连升**：当日多次重复刷同一词仅巩固熟练度，必须等到 `nextReviewAt <= nowMs` 才可从 `Box 1` 起继续晋升（确保跨时间抗遗忘）。
+   - **首次独立提取才升级（First-Try & Unassisted Gate）**：局内答错回炉后才答对（`firstTry: false`），或触发了提示/2选1降维脚手架（`assisted: true`）均不升级 `box`，只算当场巩固。
+   - **零羞耻保鲜（Zero-Shame Polishing）**：已达 `Box 4 (Mastered 👑)` 的金色皇冠贴纸**永不没收**；到期或偶发答错时仅显示可爱 **`💧` 待擦亮水滴徽章**，再玩对一次即可重新闪亮（重置保鲜周期）。
+3. **黄金混排出题 & 局内错词回炉**
+   - **黄金混排比例（每局 5 题）**：第 1 题为**熟词热身题**（必胜建立心流）→ 中间 2–3 题为 **New / Learning** 新词巩固 → 其余 1–2 题为 **Due Review** 到期旧词（并优先在 `Word Train` 中以新语法句型螺旋复现）。
+   - **局内错词回炉 + 自适应脚手架**：局内答错的词自动插入本局后续队列再练一次；若同一词连续失误 2 次，自动触发 **2 选 1 降维脚手架 + 柔和微光提示**，让孩子顺着台阶答对建立正确联结。
 
 ---
 
@@ -86,7 +96,7 @@
   - **Island 2: Cozy Home**（达到星数里程碑或通过家长门解锁）
   - **My Treehouse（我的树屋）**：随时可进出的养成互动空间
   - **Word Sticker Book（单词贴纸册）**：展示已收集与待解锁贴纸的全语音图鉴
-- 左上/右上角常驻极简入口：当前等级徽章（仅显示小苗/树芽/罗盘图标 + Tier 数字）、累计 **Stars ⭐** 计数器、以及角落 **Parent Gate** 长按入口。
+- 左上/右上角常驻极简入口：当前等级徽章（仅显示小苗/树芽/罗盘图标 + Tier 数字）、累计 **Stars ⭐** 计数器、**可点击的完整掌握单词计数器 `👑 X / 60`**（点击直达 `Word Sticker Book`），以及角落 **Parent Gate** 入口。
 
 ### 3.2 Phase 1 MVP 三大核心迷你游戏
 每座岛屿包含 **3 个小游戏关卡节点**，每次游玩固定 **5 道题（约 1–2 分钟/局）**，选题由 `LeitnerScheduler` 与当前 `DifficultyTier` 自动驱动：
@@ -121,9 +131,9 @@
    - 支持自由拖拽摆放家具与宠物：
      - 点击任意家具 → 播放完整句子（如 *"It's a blue bed!"*）。
      - 把宠物拖到家具上/旁/下方 → 根据空间位置动态触发完整方位句子（如 *"The cat is on the blue bed!"* / *"The cat is under the chair!"*）。
-2. **Word Sticker Book（单词贴纸册）**
-   - 按岛屿分类展示全部单词，未掌握时显示为“剪影 + 小锁头”。
-   - 在任意小游戏中将对应单词推进到 `Learning / Mastered` 后，贴纸册出现闪烁提示，点开即触发翻转点亮动效；点亮后的贴纸随时可点击播放高清插画弹跳动画与标准读音。
+2. **Word Sticker Book（单词贴纸册 & 完全掌握统计）**
+   - 顶部并列展示 **`✨ X / 60`（已点亮贴纸）** 与 **`👑 Y / 60`（已完全掌握 `Box 4` 单词）**，并提供 **`All` / `👑 Mastered` / `💧 Review`** 三个全英文筛选标签。
+   - 按岛屿分类展示全部单词：未解锁显示“剪影 + 🔒”；`Box 1–3` 显示彩色贴纸及进度星标（`⭐` / `⭐⭐`）；`Box 4` 显示金色边框皇冠贴纸 `👑`；到期待保鲜词右上角显示可爱 `💧` 水滴提示，点亮后的贴纸随时可点击播放高清插画弹跳动画与标准读音。
 
 ### 3.4 双线解锁机制总表
 
@@ -221,7 +231,7 @@ tool/
 - `parentUnlockAll`: 布尔值（家长门总解锁开关）
 - `sillyModeEnabled`: 布尔值
 - `soundEnabled` / `voiceEnabled`: 音频开关
-- `wordMastery`: `Record<string, MasteryRecord>`（`box`, `correctCount`, `attemptCount`, `nextReviewAt`）
+- `wordMastery`: `Record<string, MasteryRecord>`（`box: 0 | 1 | 2 | 3 | 4`, `correctCount`, `attemptCount`, `seenGames`, `passedPhonics`, `passedSpelling`, `passedGrammar`, `lastPromotedAt`, `nextReviewAt`）
 - `unlockedStickers` / `unlockedPets` / `unlockedFurniture`: 已解锁 ID 集合
 - `treehouseLayout`: 已摆放宠物与家具的归一化坐标（`0.0–1.0`，保证同一份树屋布局在手机与 iPad 间切换时不漂移出屏幕）。
 
@@ -249,7 +259,7 @@ tool/
 
 ### 5.2 自动化验证清单
 1. **单元测试与组件测试（Vitest + `@testing-library/react`）**：
-   - `LeitnerScheduler`：验证答对升级箱子、答错退回 Box 1、到期词条优先级排序。
+   - `LeitnerScheduler`：验证 5 级掌握晋升规则（同日不连升、回炉/提示不晋升、Tier 1/2/3 `Box 4` 跨技能达标、皇冠词 `💧` 保鲜不降级）及黄金混排组局。
    - `WordTrainValidator`：验证 `is/are` 主谓一致、`a/an` 冠词搭配、介词逻辑及 `Silly Mode` 开关行为。
    - `progressReducer` & `ProgressStore`：验证 Stars 里程碑（12 Stars 解锁 Island 2）、贴纸点亮阈值、家长门 `Unlock All` 覆盖、进度重置及损坏 JSON 恢复。
    - **Zero-Chinese Guard Test（零中文守卫测试）**：递归扫描 `src/` 与所有课程数据文件，断言绝不包含任何汉字字符（`[\u4e00-\u9fff]`）。

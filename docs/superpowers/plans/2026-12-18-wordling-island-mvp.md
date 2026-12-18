@@ -57,7 +57,8 @@ src/
 │   └── components/
 │       ├── AnimatedHandHint.tsx
 │       ├── StorybookButton.tsx
-│       └── StarBurstOverlay.tsx
+│       ├── StarBurstOverlay.tsx
+│       └── WarmIntroCard.tsx
 └── features/
     ├── homeMap/HomeMapScreen.tsx
     ├── parentGate/ParentGateModal.tsx
@@ -947,8 +948,16 @@ git commit -m "feat: add 60-word curriculum data and zero-Chinese guard test"
 
 **Interfaces:**
 - Produces:
-  - `MasteryRecord` (`wordId`, `box`: `0 | 1 | 2 | 3`, `correctCount`, `attemptCount`, `nextReviewAt`)
-  - `recordAnswer(record, isCorrect, nowMs): MasteryRecord`
+  - `GameKind` (`'feed-monster' | 'word-train' | 'bubble-pop'`)
+  - `SkillTag` (`'listening' | 'phonics' | 'spelling' | 'grammar'`)
+  - `MasteryBox` (`0 | 1 | 2 | 3 | 4`)
+  - `MasteryRecord` (`wordId`, `box`, `correctCount`, `attemptCount`, `seenGames`, `passedPhonics`, `passedSpelling`, `passedGrammar`, `lastPromotedAt`, `nextReviewAt`)
+  - `createInitialMastery(wordId): MasteryRecord`
+  - `recordAnswer(record, params: { isCorrect: boolean; firstTry: boolean; assisted: boolean; gameKind: GameKind; tier: DifficultyTier; skillTag?: SkillTag; nowMs: number }): MasteryRecord`
+  - `isWordFullyMastered(record?: MasteryRecord): boolean`
+  - `needsPolish(record: MasteryRecord | undefined, nowMs: number): boolean`
+  - `getMasteryStats(words, masteryMap, nowMs): { totalWords: number; masteredCount: number; learningCount: number; dueCount: number; byIsland: Record<IslandId, { total: number; mastered: number }> }`
+  - `composeRoundWords(words, masteryMap, count, nowMs, randomFn?): WordItem[]`
   - `selectWeightedWords(words, masteryMap, count, nowMs, randomFn?): WordItem[]`
   - `validateWordTrain(selection: { subject?: WordTrainBlock; verb?: WordTrainBlock; complement?: WordTrainBlock }, sillyMode: boolean): { valid: boolean; reason?: 'missing-part' | 'subject-verb-agreement' | 'silly-locked' | 'meaning-mismatch'; suggestedHintRole?: SentenceSlotRole; sentence: string }`
   - `ProgressState`, `loadProgressState(storage?)`, `saveProgressState(state, storage?)`
@@ -960,35 +969,149 @@ git commit -m "feat: add 60-word curriculum data and zero-Chinese guard test"
 Create `src/curriculum/__tests__/leitnerAndValidator.test.ts`:
 ```ts
 import { describe, expect, it } from 'vitest';
-import { createInitialMastery, recordAnswer, selectWeightedWords } from '../leitnerScheduler';
-import { getTrainBlocks, getWordsForIsland } from '../curriculumRepository';
+import {
+  composeRoundWords,
+  createInitialMastery,
+  getMasteryStats,
+  isWordFullyMastered,
+  needsPolish,
+  recordAnswer,
+  selectWeightedWords,
+} from '../leitnerScheduler';
+import { getAllWords, getTrainBlocks, getWordsForIsland } from '../curriculumRepository';
 import { validateWordTrain } from '../wordTrainValidator';
 
-describe('LeitnerScheduler', () => {
-  it('promotes box on correct answer and resets to box 1 on wrong answer', () => {
-    const now = 1_000_000;
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+
+describe('LeitnerScheduler 5-level True Mastery', () => {
+  it('blocks same-day double promotion and blocks promotion on assisted or retry answers', () => {
+    const t0 = 10_000_000;
     const initial = createInitialMastery('apple');
-    const step1 = recordAnswer(initial, true, now);
-    expect(step1.box).toBe(1);
-    expect(step1.nextReviewAt).toBeGreaterThan(now);
 
-    const step2 = recordAnswer(step1, true, now + 100);
-    expect(step2.box).toBe(2);
+    const box1 = recordAnswer(initial, {
+      isCorrect: true,
+      firstTry: true,
+      assisted: false,
+      gameKind: 'feed-monster',
+      tier: 1,
+      skillTag: 'listening',
+      nowMs: t0,
+    });
+    expect(box1.box).toBe(1);
 
-    const wrong = recordAnswer(step2, false, now + 200);
-    expect(wrong.box).toBe(1);
+    // Same-day repeat does not jump to box 2
+    const sameDay = recordAnswer(box1, {
+      isCorrect: true,
+      firstTry: true,
+      assisted: false,
+      gameKind: 'bubble-pop',
+      tier: 1,
+      skillTag: 'listening',
+      nowMs: t0 + 5 * 60 * 1000,
+    });
+    expect(sameDay.box).toBe(1);
+
+    // Retry or assisted answer after interval does not promote
+    const assistedAfterDue = recordAnswer(box1, {
+      isCorrect: true,
+      firstTry: false,
+      assisted: true,
+      gameKind: 'bubble-pop',
+      tier: 1,
+      skillTag: 'listening',
+      nowMs: t0 + 13 * HOUR,
+    });
+    expect(assistedAfterDue.box).toBe(1);
+  });
+
+  it('requires spaced intervals plus cross-skill/game diversity to reach Box 4 Mastered', () => {
+    const t0 = 10_000_000;
+    let rec = createInitialMastery('cat');
+
+    // Day 0 -> Box 1
+    rec = recordAnswer(rec, { isCorrect: true, firstTry: true, assisted: false, gameKind: 'feed-monster', tier: 2, skillTag: 'listening', nowMs: t0 });
+    expect(rec.box).toBe(1);
+
+    // +13h -> Box 2
+    rec = recordAnswer(rec, { isCorrect: true, firstTry: true, assisted: false, gameKind: 'feed-monster', tier: 2, skillTag: 'listening', nowMs: t0 + 13 * HOUR });
+    expect(rec.box).toBe(2);
+
+    // +3d -> Box 3
+    rec = recordAnswer(rec, { isCorrect: true, firstTry: true, assisted: false, gameKind: 'feed-monster', tier: 2, skillTag: 'listening', nowMs: t0 + 13 * HOUR + 3 * DAY + 1000 });
+    expect(rec.box).toBe(3);
+
+    // +7d in same game without phonics/grammar -> stays Box 3 for Tier 2
+    const stillBox3 = recordAnswer(rec, { isCorrect: true, firstTry: true, assisted: false, gameKind: 'feed-monster', tier: 2, skillTag: 'listening', nowMs: t0 + 13 * HOUR + 11 * DAY });
+    expect(stillBox3.box).toBe(3);
+    expect(isWordFullyMastered(stillBox3)).toBe(false);
+
+    // Passing phonics/grammar promotes to Box 4 Mastered
+    const box4 = recordAnswer(stillBox3, { isCorrect: true, firstTry: true, assisted: false, gameKind: 'bubble-pop', tier: 2, skillTag: 'phonics', nowMs: t0 + 13 * HOUR + 11 * DAY + 500 });
+    expect(box4.box).toBe(4);
+    expect(isWordFullyMastered(box4)).toBe(true);
+  });
+
+  it('keeps Box 4 golden status and flags needsPolish when overdue or missed', () => {
+    const t0 = 1_000_000;
+    const mastered = {
+      ...createInitialMastery('apple'),
+      box: 4 as const,
+      seenGames: ['feed-monster' as const, 'bubble-pop' as const],
+      nextReviewAt: t0 + 14 * DAY,
+    };
+    const missed = recordAnswer(mastered, {
+      isCorrect: false,
+      firstTry: true,
+      assisted: false,
+      gameKind: 'feed-monster',
+      tier: 1,
+      nowMs: t0 + 15 * DAY,
+    });
+    expect(missed.box).toBe(4);
+    expect(needsPolish(missed, t0 + 15 * DAY)).toBe(true);
+  });
+
+  it('composes interleaved round with warm-up, new/learning, and due words', () => {
+    const words = getWordsForIsland('fruit-meadow').slice(0, 8);
+    const now = 50_000_000;
+    const masteryMap = {
+      [words[0].id]: { ...createInitialMastery(words[0].id), box: 2 as const, nextReviewAt: now + 5 * DAY },
+      [words[1].id]: { ...createInitialMastery(words[1].id), box: 1 as const, nextReviewAt: now - 1000 },
+    };
+    const round = composeRoundWords(words, masteryMap, 5, now, () => 0.1);
+    expect(round).toHaveLength(5);
+    expect(round[0].id).toBe(words[0].id);
+    expect(round.map((w) => w.id)).toContain(words[1].id);
   });
 
   it('prioritizes due and new words ahead of future-scheduled words', () => {
     const words = getWordsForIsland('fruit-meadow').slice(0, 4);
     const now = 10_000_000;
     const masteryMap = {
-      [words[0].id]: { ...createInitialMastery(words[0].id), box: 3 as const, nextReviewAt: now + 999_999 },
+      [words[0].id]: { ...createInitialMastery(words[0].id), box: 4 as const, nextReviewAt: now + 999_999 },
       [words[1].id]: { ...createInitialMastery(words[1].id), box: 1 as const, nextReviewAt: now - 1000 },
     };
     const picked = selectWeightedWords(words, masteryMap, 2, now, () => 0);
     expect(picked.map((w) => w.id)).toContain(words[1].id);
     expect(picked.map((w) => w.id)).not.toContain(words[0].id);
+  });
+
+  it('computes accurate total and per-island mastery counts', () => {
+    const allWords = getAllWords();
+    const now = 10_000_000;
+    const masteryMap = {
+      apple: { ...createInitialMastery('apple'), box: 4 as const, nextReviewAt: now + 5 * DAY },
+      cat: { ...createInitialMastery('cat'), box: 4 as const, nextReviewAt: now - 100 },
+      dog: { ...createInitialMastery('dog'), box: 1 as const, nextReviewAt: now + DAY },
+    };
+    const stats = getMasteryStats(allWords, masteryMap, now);
+    expect(stats.totalWords).toBe(60);
+    expect(stats.masteredCount).toBe(2);
+    expect(stats.learningCount).toBe(1);
+    expect(stats.dueCount).toBe(1);
+    expect(stats.byIsland['fruit-meadow'].mastered).toBe(1);
+    expect(stats.byIsland['cozy-home'].mastered).toBe(1);
   });
 });
 
@@ -1078,8 +1201,18 @@ describe('progressReducer', () => {
 
   it('lights up word sticker on correct answer and resets cleanly', () => {
     let state = createDefaultProgressState();
-    state = progressReducer(state, { type: 'RECORD_WORD_RESULT', wordId: 'apple', isCorrect: true, nowMs: 1000 });
+    state = progressReducer(state, {
+      type: 'RECORD_WORD_RESULT',
+      wordId: 'apple',
+      isCorrect: true,
+      firstTry: true,
+      assisted: false,
+      gameKind: 'feed-monster',
+      skillTag: 'listening',
+      nowMs: 1000,
+    });
     expect(state.unlockedStickers).toContain('apple');
+    expect(state.wordMastery.apple.box).toBe(1);
 
     state = progressReducer(state, { type: 'RESET_PROGRESS' });
     expect(state).toEqual(createDefaultProgressState());
@@ -1096,21 +1229,34 @@ Expected: FAIL (missing modules).
 
 Create `src/curriculum/leitnerScheduler.ts`:
 ```ts
-import type { WordItem } from './types';
+import type { DifficultyTier, IslandId, WordItem } from './types';
+
+export type GameKind = 'feed-monster' | 'word-train' | 'bubble-pop';
+export type SkillTag = 'listening' | 'phonics' | 'spelling' | 'grammar';
+export type MasteryBox = 0 | 1 | 2 | 3 | 4;
 
 export interface MasteryRecord {
   wordId: string;
-  box: 0 | 1 | 2 | 3;
+  box: MasteryBox;
   correctCount: number;
   attemptCount: number;
+  seenGames: GameKind[];
+  passedPhonics: boolean;
+  passedSpelling: boolean;
+  passedGrammar: boolean;
+  lastPromotedAt: number;
   nextReviewAt: number;
 }
 
-const BOX_INTERVALS_MS: Record<0 | 1 | 2 | 3, number> = {
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+
+const BOX_INTERVALS_MS: Record<MasteryBox, number> = {
   0: 0,
-  1: 12 * 60 * 60 * 1000,
-  2: 2 * 24 * 60 * 60 * 1000,
-  3: 7 * 24 * 60 * 60 * 1000,
+  1: 12 * HOUR,
+  2: 3 * DAY,
+  3: 7 * DAY,
+  4: 14 * DAY,
 };
 
 export function createInitialMastery(wordId: string): MasteryRecord {
@@ -1119,24 +1265,103 @@ export function createInitialMastery(wordId: string): MasteryRecord {
     box: 0,
     correctCount: 0,
     attemptCount: 0,
+    seenGames: [],
+    passedPhonics: false,
+    passedSpelling: false,
+    passedGrammar: false,
+    lastPromotedAt: 0,
     nextReviewAt: 0,
   };
 }
 
+export function meetsMasteryCriteria(record: MasteryRecord, tier: DifficultyTier): boolean {
+  if (tier === 1) {
+    return record.seenGames.length >= 2;
+  }
+  if (tier === 2) {
+    return record.passedPhonics || record.passedGrammar;
+  }
+  return record.passedSpelling && record.passedGrammar;
+}
+
+export function isWordFullyMastered(record?: MasteryRecord): boolean {
+  return record?.box === 4;
+}
+
+export function needsPolish(record: MasteryRecord | undefined, nowMs: number): boolean {
+  return Boolean(record && record.box === 4 && record.nextReviewAt <= nowMs);
+}
+
 export function recordAnswer(
   record: MasteryRecord,
-  isCorrect: boolean,
-  nowMs: number
+  params: {
+    isCorrect: boolean;
+    firstTry: boolean;
+    assisted: boolean;
+    gameKind: GameKind;
+    tier: DifficultyTier;
+    skillTag?: SkillTag;
+    nowMs: number;
+  }
 ): MasteryRecord {
-  const nextBox: 0 | 1 | 2 | 3 = isCorrect
-    ? (Math.min(3, record.box + 1) as 0 | 1 | 2 | 3)
-    : 1;
+  const { isCorrect, firstTry, assisted, gameKind, tier, skillTag, nowMs } = params;
+  const seenGames = record.seenGames.includes(gameKind)
+    ? record.seenGames
+    : [...record.seenGames, gameKind];
+  const unassistedFirstTry = isCorrect && firstTry && !assisted;
+  const passedPhonics = record.passedPhonics || (unassistedFirstTry && skillTag === 'phonics');
+  const passedSpelling = record.passedSpelling || (unassistedFirstTry && skillTag === 'spelling');
+  const passedGrammar = record.passedGrammar || (unassistedFirstTry && skillTag === 'grammar');
 
-  return {
-    wordId: record.wordId,
-    box: nextBox,
+  const updatedBase: MasteryRecord = {
+    ...record,
+    seenGames,
+    passedPhonics,
+    passedSpelling,
+    passedGrammar,
     correctCount: record.correctCount + (isCorrect ? 1 : 0),
     attemptCount: record.attemptCount + 1,
+  };
+
+  if (!isCorrect) {
+    if (record.box === 4) {
+      return { ...updatedBase, box: 4, nextReviewAt: nowMs };
+    }
+    return {
+      ...updatedBase,
+      box: record.box === 0 ? 0 : 1,
+      nextReviewAt: nowMs,
+    };
+  }
+
+  if (!unassistedFirstTry) {
+    return updatedBase;
+  }
+
+  // Refresh overdue Mastered word without dropping its crown
+  if (record.box === 4) {
+    return {
+      ...updatedBase,
+      box: 4,
+      lastPromotedAt: nowMs,
+      nextReviewAt: nowMs + BOX_INTERVALS_MS[4],
+    };
+  }
+
+  const canPromoteByTime = record.box === 0 || nowMs >= record.nextReviewAt;
+  if (!canPromoteByTime) {
+    return updatedBase;
+  }
+
+  let nextBox = Math.min(4, record.box + 1) as MasteryBox;
+  if (nextBox === 4 && !meetsMasteryCriteria(updatedBase, tier)) {
+    nextBox = 3;
+  }
+
+  return {
+    ...updatedBase,
+    box: nextBox,
+    lastPromotedAt: nextBox > record.box ? nowMs : record.lastPromotedAt,
     nextReviewAt: nowMs + BOX_INTERVALS_MS[nextBox],
   };
 }
@@ -1155,7 +1380,7 @@ export function selectWeightedWords(
       priority = 3;
     } else if (rec.nextReviewAt <= nowMs) {
       priority = 4;
-    } else if (rec.box === 3) {
+    } else if (rec.box === 4) {
       priority = 0;
     } else {
       priority = 1;
@@ -1165,6 +1390,101 @@ export function selectWeightedWords(
 
   scored.sort((a, b) => b.priority - a.priority || a.tie - b.tie);
   return scored.slice(0, Math.min(count, scored.length)).map((s) => s.word);
+}
+
+export function composeRoundWords(
+  words: WordItem[],
+  masteryMap: Record<string, MasteryRecord>,
+  count: number,
+  nowMs: number,
+  randomFn: () => number = Math.random
+): WordItem[] {
+  const picked: WordItem[] = [];
+  const used = new Set<string>();
+  const addWord = (word: WordItem | undefined) => {
+    if (word && !used.has(word.id) && picked.length < count) {
+      used.add(word.id);
+      picked.push(word);
+    }
+  };
+
+  // Slot 1: Warm-up familiar/learned word for quick confidence win
+  const warmUpPool = words.filter((w) => {
+    const rec = masteryMap[w.id];
+    return rec && rec.box >= 1 && rec.nextReviewAt > nowMs;
+  });
+  if (warmUpPool.length > 0) {
+    addWord(warmUpPool[Math.floor(randomFn() * warmUpPool.length)]);
+  }
+
+  // Due words + New/Learning words
+  const duePool = words.filter((w) => {
+    const rec = masteryMap[w.id];
+    return rec && rec.box >= 1 && rec.nextReviewAt <= nowMs;
+  });
+  const newOrLearningPool = words.filter((w) => {
+    const rec = masteryMap[w.id];
+    return !rec || rec.box <= 1;
+  });
+
+  for (const w of newOrLearningPool.slice(0, 3)) addWord(w);
+  for (const w of duePool.slice(0, 2)) addWord(w);
+
+  if (picked.length < count) {
+    const fallback = selectWeightedWords(
+      words.filter((w) => !used.has(w.id)),
+      masteryMap,
+      count - picked.length,
+      nowMs,
+      randomFn
+    );
+    for (const w of fallback) addWord(w);
+  }
+
+  return picked;
+}
+
+export function getMasteryStats(
+  words: WordItem[],
+  masteryMap: Record<string, MasteryRecord>,
+  nowMs: number
+): {
+  totalWords: number;
+  masteredCount: number;
+  learningCount: number;
+  dueCount: number;
+  byIsland: Record<IslandId, { total: number; mastered: number }>;
+} {
+  let masteredCount = 0;
+  let learningCount = 0;
+  let dueCount = 0;
+  const byIsland: Record<IslandId, { total: number; mastered: number }> = {
+    'fruit-meadow': { total: 0, mastered: 0 },
+    'cozy-home': { total: 0, mastered: 0 },
+  };
+
+  for (const word of words) {
+    byIsland[word.islandId].total += 1;
+    const rec = masteryMap[word.id];
+    if (!rec || rec.box === 0) continue;
+    if (rec.box === 4) {
+      masteredCount += 1;
+      byIsland[word.islandId].mastered += 1;
+    } else {
+      learningCount += 1;
+    }
+    if (rec.nextReviewAt <= nowMs) {
+      dueCount += 1;
+    }
+  }
+
+  return {
+    totalWords: words.length,
+    masteredCount,
+    learningCount,
+    dueCount,
+    byIsland,
+  };
 }
 ```
 
@@ -1352,7 +1672,12 @@ import {
   type ProgressState,
   type TreehousePlacement,
 } from '../core/storage/progressStore';
-import { createInitialMastery, recordAnswer } from '../curriculum/leitnerScheduler';
+import {
+  createInitialMastery,
+  recordAnswer,
+  type GameKind,
+  type SkillTag,
+} from '../curriculum/leitnerScheduler';
 import type { DifficultyTier, IslandId } from '../curriculum/types';
 
 export const ISLAND_2_STAR_THRESHOLD = 12;
@@ -1360,7 +1685,16 @@ export const ISLAND_2_STAR_THRESHOLD = 12;
 export type ProgressAction =
   | { type: 'SET_TIER'; tier: DifficultyTier }
   | { type: 'ADD_STARS'; amount: number }
-  | { type: 'RECORD_WORD_RESULT'; wordId: string; isCorrect: boolean; nowMs?: number }
+  | {
+      type: 'RECORD_WORD_RESULT';
+      wordId: string;
+      isCorrect: boolean;
+      firstTry: boolean;
+      assisted: boolean;
+      gameKind: GameKind;
+      skillTag?: SkillTag;
+      nowMs?: number;
+    }
   | { type: 'COMPLETE_WORD_TRAIN'; islandId: IslandId }
   | { type: 'SET_SILLY_MODE'; enabled: boolean }
   | { type: 'SET_UNLOCK_ALL'; enabled: boolean }
@@ -1391,7 +1725,15 @@ export function progressReducer(
       return { ...state, totalStars: Math.max(0, state.totalStars + action.amount) };
     case 'RECORD_WORD_RESULT': {
       const prev = state.wordMastery[action.wordId] ?? createInitialMastery(action.wordId);
-      const nextRecord = recordAnswer(prev, action.isCorrect, action.nowMs ?? Date.now());
+      const nextRecord = recordAnswer(prev, {
+        isCorrect: action.isCorrect,
+        firstTry: action.firstTry,
+        assisted: action.assisted,
+        gameKind: action.gameKind,
+        tier: state.selectedTier,
+        skillTag: action.skillTag,
+        nowMs: action.nowMs ?? Date.now(),
+      });
       const unlockedStickers =
         action.isCorrect && !state.unlockedStickers.includes(action.wordId)
           ? [...state.unlockedStickers, action.wordId]
@@ -1928,6 +2270,7 @@ git commit -m "feat: add offline-first VoiceEngine, SfxEngine, and macOS audio g
 - Create: `src/shared/components/AnimatedHandHint.tsx`
 - Create: `src/shared/components/StorybookButton.tsx`
 - Create: `src/shared/components/StarBurstOverlay.tsx`
+- Create: `src/shared/components/WarmIntroCard.tsx`
 - Test: `src/shared/__tests__/dragAndShared.test.tsx`
 
 **Interfaces:**
@@ -1937,7 +2280,7 @@ git commit -m "feat: add offline-first VoiceEngine, SfxEngine, and macOS audio g
   - `clampNormalized(x: number, y: number, margin?: number): { x: number; y: number }`
   - `usePointerDrag({ onDragStart?, onDragMove?, onDragEnd? })`
   - `AnimatedHandHint({ visible }: { visible: boolean })`
-  - `StorybookButton`, `StarBurstOverlay`
+  - `StorybookButton`, `StarBurstOverlay`, `WarmIntroCard`
 
 - [ ] **Step 1: Write failing tests for `clampNormalized` and `WordIllustration`**
 
@@ -2391,6 +2734,53 @@ export function StarBurstOverlay({
 }
 ```
 
+Create `src/shared/components/WarmIntroCard.tsx`:
+```tsx
+import { useEffect } from 'react';
+import { WordIllustration } from '../art/WordIllustration';
+import { StorybookButton } from './StorybookButton';
+import { voiceEngine } from '../../core/audio/voiceEngine';
+import type { WordItem } from '../../curriculum/types';
+
+export function WarmIntroCard({
+  word,
+  onReady,
+}: {
+  word: WordItem;
+  onReady: () => void;
+}) {
+  useEffect(() => {
+    void voiceEngine.speakWord(word.audioKey, word.word);
+  }, [word]);
+
+  return (
+    <div
+      data-testid="warm-intro-card"
+      className="absolute inset-0 z-30 bg-[#FFF9EC]/95 flex flex-col items-center justify-center gap-4 p-4"
+    >
+      <div className="bg-white border-4 border-[#382C4E] rounded-[36px] px-10 py-6 shadow-xl flex flex-col items-center gap-3">
+        <span className="text-sm font-black uppercase tracking-wider text-[#FF8A7A]">Say Hi!</span>
+        <WordIllustration wordId={word.id} size={110} />
+        <div className="text-3xl font-black">{word.word}</div>
+        <div className="flex gap-3">
+          <StorybookButton
+            color="#BDE6F9"
+            onClick={() => void voiceEngine.speakWord(word.audioKey, word.word)}
+          >
+            <span>🔊</span>
+          </StorybookButton>
+          <StorybookButton color="#69DB7C" onClick={onReady}>
+            <span data-testid="warm-intro-go" className="text-xl">
+              Let's Play!
+            </span>
+          </StorybookButton>
+        </div>
+      </div>
+    </div>
+  );
+}
+```
+
 - [ ] **Step 4: Run tests**
 
 Run: `pnpm test`
@@ -2448,21 +2838,24 @@ describe('HomeMap & ParentGate', () => {
 
     fireEvent.click(screen.getByTestId('math-option-7'));
     expect(screen.getByText('Level 2')).toBeInTheDocument();
+    expect(screen.getByTestId('parent-mastery-summary')).toHaveTextContent('Mastered: 0 / 60');
 
     fireEvent.click(screen.getByText('Level 2'));
     fireEvent.click(screen.getByTestId('unlock-all-toggle'));
     fireEvent.click(screen.getByTestId('close-parent-gate'));
 
     expect(screen.queryByTestId('island-lock-cozy-home')).not.toBeInTheDocument();
+    expect(screen.getByTestId('hud-mastered-count')).toHaveTextContent('0 / 60');
   });
 
-  it('shows locked silhouettes and unlocked stickers in StickerBookScreen', () => {
+  it('shows locked silhouettes, mastered counter, and filters in StickerBookScreen', () => {
     render(
       <GameProvider>
         <StickerBookScreen onBack={() => {}} />
       </GameProvider>
     );
     expect(screen.getByText('Word Stickers')).toBeInTheDocument();
+    expect(screen.getByTestId('sticker-mastered-count')).toHaveTextContent('0 / 60');
     expect(screen.getByTestId('art-apple')).toBeInTheDocument();
   });
 });
@@ -2478,6 +2871,8 @@ Expected: FAIL (missing modules).
 Create `src/features/parentGate/ParentGateModal.tsx`:
 ```tsx
 import { useState } from 'react';
+import { getAllWords } from '../../curriculum/curriculumRepository';
+import { getMasteryStats } from '../../curriculum/leitnerScheduler';
 import { useGame } from '../../state/GameContext';
 import { StorybookButton } from '../../shared/components/StorybookButton';
 import { sfxEngine } from '../../core/audio/sfxEngine';
@@ -2489,6 +2884,8 @@ export function ParentGateModal({ open, onClose }: { open: boolean; onClose: () 
   const [confirmReset, setConfirmReset] = useState(false);
 
   if (!open) return null;
+
+  const stats = getMasteryStats(getAllWords(), state.wordMastery, Date.now());
 
   const handleClose = () => {
     setVerified(false);
@@ -2527,6 +2924,17 @@ export function ParentGateModal({ open, onClose }: { open: boolean; onClose: () 
           </div>
         ) : (
           <div className="flex flex-col gap-3">
+            <div
+              data-testid="parent-mastery-summary"
+              className="bg-white rounded-2xl border-2 border-[#382C4E] px-4 py-2.5 flex flex-wrap justify-between gap-2 text-sm font-black"
+            >
+              <span>👑 Mastered: {stats.masteredCount} / {stats.totalWords}</span>
+              <span>🌱 Learning: {stats.learningCount}</span>
+              <span>💧 Due: {stats.dueCount}</span>
+              <span>Fruit: {stats.byIsland['fruit-meadow'].mastered}/{stats.byIsland['fruit-meadow'].total}</span>
+              <span>Home: {stats.byIsland['cozy-home'].mastered}/{stats.byIsland['cozy-home'].total}</span>
+            </div>
+
             <div className="flex gap-2">
               {([1, 2, 3] as const).map((tier) => (
                 <StorybookButton
@@ -2599,31 +3007,77 @@ export function ParentGateModal({ open, onClose }: { open: boolean; onClose: () 
 
 Create `src/features/stickerBook/StickerBookScreen.tsx`:
 ```tsx
+import { useState } from 'react';
 import { getAllWords } from '../../curriculum/curriculumRepository';
+import {
+  getMasteryStats,
+  isWordFullyMastered,
+  needsPolish,
+} from '../../curriculum/leitnerScheduler';
 import { useGame } from '../../state/GameContext';
 import { WordIllustration } from '../../shared/art/WordIllustration';
 import { StorybookButton } from '../../shared/components/StorybookButton';
 import { voiceEngine } from '../../core/audio/voiceEngine';
 
+type StickerFilter = 'all' | 'mastered' | 'review';
+
 export function StickerBookScreen({ onBack }: { onBack: () => void }) {
   const { state } = useGame();
+  const [filter, setFilter] = useState<StickerFilter>('all');
   const words = getAllWords();
+  const now = Date.now();
+  const stats = getMasteryStats(words, state.wordMastery, now);
+
+  const visibleWords = words.filter((word) => {
+    const rec = state.wordMastery[word.id];
+    if (filter === 'mastered') return isWordFullyMastered(rec);
+    if (filter === 'review') return Boolean(rec && rec.box >= 1 && rec.nextReviewAt <= now);
+    return true;
+  });
 
   return (
     <div className="flex-1 flex flex-col gap-3 overflow-hidden">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
         <StorybookButton color="#FFE066" onClick={onBack}>
           <span>← Map</span>
         </StorybookButton>
         <h1 className="text-2xl font-black">Word Stickers</h1>
-        <div className="px-4 py-2 rounded-full bg-white border-2 border-[#382C4E] font-black">
-          {state.unlockedStickers.length} / {words.length}
+        <div className="flex items-center gap-2">
+          <div className="px-3 py-1.5 rounded-full bg-white border-2 border-[#382C4E] font-black text-sm">
+            ✨ {state.unlockedStickers.length} / {words.length}
+          </div>
+          <div
+            data-testid="sticker-mastered-count"
+            className="px-3 py-1.5 rounded-full bg-[#FFE066] border-2 border-[#382C4E] font-black text-sm"
+          >
+            👑 {stats.masteredCount} / {words.length}
+          </div>
         </div>
       </div>
 
+      <div className="flex gap-2">
+        {(['all', 'mastered', 'review'] as const).map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            onClick={() => setFilter(tab)}
+            className={`px-4 py-1.5 rounded-full border-2 border-[#382C4E] font-black text-sm ${
+              filter === tab ? 'bg-[#BDE6F9]' : 'bg-white'
+            }`}
+          >
+            {tab === 'all' ? 'All' : tab === 'mastered' ? '👑 Mastered' : '💧 Review'}
+          </button>
+        ))}
+      </div>
+
       <div className="flex-1 overflow-y-auto grid grid-cols-4 sm:grid-cols-6 gap-3 pb-3 pr-1">
-        {words.map((word) => {
+        {visibleWords.map((word) => {
+          const rec = state.wordMastery[word.id];
           const unlocked = state.parentUnlockAll || state.unlockedStickers.includes(word.id);
+          const mastered = isWordFullyMastered(rec);
+          const polish = needsPolish(rec, now);
+          const boxStars = mastered ? '👑' : rec?.box === 3 ? '⭐⭐' : rec?.box === 2 ? '⭐' : '';
+
           return (
             <button
               key={word.id}
@@ -2631,9 +3085,13 @@ export function StickerBookScreen({ onBack }: { onBack: () => void }) {
               onClick={() => {
                 if (unlocked) void voiceEngine.speakWord(word.audioKey, word.word);
               }}
-              className="bg-white/95 rounded-3xl border-[3px] border-[#382C4E] p-2 flex flex-col items-center justify-center gap-1 min-h-[104px] active:scale-95 transition-transform"
+              className={`relative rounded-3xl border-[3px] p-2 flex flex-col items-center justify-center gap-1 min-h-[104px] active:scale-95 transition-transform ${
+                mastered ? 'bg-[#FFF9DB] border-[#F59F00]' : 'bg-white/95 border-[#382C4E]'
+              }`}
             >
-              <WordIllustration wordId={word.id} size={56} silhouette={!unlocked} />
+              {polish && <span className="absolute top-1.5 right-2 text-sm">💧</span>}
+              {boxStars && <span className="absolute top-1.5 left-2 text-xs">{boxStars}</span>}
+              <WordIllustration wordId={word.id} size={54} silhouette={!unlocked} />
               <span className="text-sm font-extrabold">
                 {unlocked ? word.word : '🔒'}
               </span>
@@ -2649,7 +3107,8 @@ export function StickerBookScreen({ onBack }: { onBack: () => void }) {
 Create `src/features/homeMap/HomeMapScreen.tsx`:
 ```tsx
 import { useState } from 'react';
-import { getIslands } from '../../curriculum/curriculumRepository';
+import { getAllWords, getIslands } from '../../curriculum/curriculumRepository';
+import { getMasteryStats } from '../../curriculum/leitnerScheduler';
 import { ISLAND_2_STAR_THRESHOLD, isIslandUnlocked } from '../../state/progressReducer';
 import { useGame } from '../../state/GameContext';
 import { StorybookButton } from '../../shared/components/StorybookButton';
@@ -2668,16 +3127,25 @@ export function HomeMapScreen({ onNavigate }: { onNavigate: (route: AppRoute) =>
   const { state } = useGame();
   const [parentOpen, setParentOpen] = useState(false);
   const islands = getIslands();
+  const stats = getMasteryStats(getAllWords(), state.wordMastery, Date.now());
 
   return (
     <div className="flex-1 flex flex-col justify-between gap-2 relative">
       {/* Top HUD */}
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2">
-          <div className="px-4 py-2 rounded-full bg-white border-[3px] border-[#382C4E] font-black text-base shadow-sm">
+          <div className="px-3.5 py-2 rounded-full bg-white border-[3px] border-[#382C4E] font-black text-base shadow-sm">
             ⭐ {state.totalStars}
           </div>
-          <div className="px-4 py-2 rounded-full bg-[#FFE066] border-[3px] border-[#382C4E] font-black text-base">
+          <button
+            type="button"
+            data-testid="hud-mastered-count"
+            onClick={() => onNavigate({ name: 'sticker-book' })}
+            className="px-3.5 py-2 rounded-full bg-[#FFF9DB] border-[3px] border-[#382C4E] font-black text-base shadow-sm active:scale-95"
+          >
+            👑 {stats.masteredCount} / {stats.totalWords}
+          </button>
+          <div className="px-3.5 py-2 rounded-full bg-[#FFE066] border-[3px] border-[#382C4E] font-black text-base">
             Level {state.selectedTier}
           </div>
         </div>
@@ -2878,7 +3346,7 @@ Expected: FAIL.
 Create `src/features/games/feedMonster/feedMonsterLogic.ts`:
 ```ts
 import { getWordsForIsland } from '../../../curriculum/curriculumRepository';
-import { selectWeightedWords, type MasteryRecord } from '../../../curriculum/leitnerScheduler';
+import { composeRoundWords, type MasteryRecord } from '../../../curriculum/leitnerScheduler';
 import type { DifficultyTier, IslandId, WordItem } from '../../../curriculum/types';
 
 export interface MonsterPrompt {
@@ -2897,10 +3365,10 @@ export function generateFeedMonsterPrompts(
   const pool = getWordsForIsland(islandId, tier).filter(
     (w) => w.category === 'fruit' || w.category === 'animal' || w.category === 'object' || w.category === 'furniture'
   );
-  const targets = selectWeightedWords(pool, masteryMap, count, Date.now());
+  const targets = composeRoundWords(pool, masteryMap, count, Date.now());
 
   return targets.map((targetWord) => {
-    const targetCount = tier === 1 ? 1 : tier === 2 ? 2 : 2;
+    const targetCount = tier === 1 ? 1 : 2;
     const distractors = pool.filter((w) => w.id !== targetWord.id).slice(0, 3);
     const options = [targetWord, ...distractors].sort((a, b) => a.id.localeCompare(b.id));
     const spokenOrder =
@@ -2917,12 +3385,13 @@ export function generateFeedMonsterPrompts(
 Create `src/features/games/feedMonster/FeedMonsterGame.tsx`:
 ```tsx
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { generateFeedMonsterPrompts } from './feedMonsterLogic';
+import { generateFeedMonsterPrompts, type MonsterPrompt } from './feedMonsterLogic';
 import { useGame } from '../../../state/GameContext';
 import { CharacterIllustration, WordIllustration } from '../../../shared/art/WordIllustration';
 import { StorybookButton } from '../../../shared/components/StorybookButton';
 import { AnimatedHandHint } from '../../../shared/components/AnimatedHandHint';
 import { StarBurstOverlay } from '../../../shared/components/StarBurstOverlay';
+import { WarmIntroCard } from '../../../shared/components/WarmIntroCard';
 import { sfxEngine } from '../../../core/audio/sfxEngine';
 import { voiceEngine } from '../../../core/audio/voiceEngine';
 import type { IslandId, WordItem } from '../../../curriculum/types';
@@ -2935,23 +3404,34 @@ export function FeedMonsterGame({
   onBack: () => void;
 }) {
   const { state, dispatch } = useGame();
-  const prompts = useMemo(
+  const initialPrompts = useMemo(
     () => generateFeedMonsterPrompts(islandId, state.selectedTier, state.wordMastery, 5),
     [islandId, state.selectedTier]
   );
 
+  const [queue, setQueue] = useState<Array<MonsterPrompt & { isRetry?: boolean }>>(initialPrompts);
   const [index, setIndex] = useState(0);
   const [fedCount, setFedCount] = useState(0);
+  const [missesOnCurrent, setMissesOnCurrent] = useState(0);
+  const [introWordId, setIntroWordId] = useState<string | null>(null);
+  const [seenIntroIds, setSeenIntroIds] = useState<Record<string, boolean>>({});
   const [mood, setMood] = useState<'idle' | 'happy' | 'burp'>('idle');
   const [bubbleText, setBubbleText] = useState('');
   const [showHint, setShowHint] = useState(true);
   const [doneStars, setDoneStars] = useState<number | null>(null);
   const idleTimer = useRef<number | null>(null);
 
-  const current = prompts[index];
+  const current = queue[index];
 
   useEffect(() => {
     if (!current) return;
+    const rec = state.wordMastery[current.targetWord.id];
+    const isBrandNew = !rec || rec.box === 0;
+    if (isBrandNew && !seenIntroIds[current.targetWord.id] && !current.isRetry) {
+      setIntroWordId(current.targetWord.id);
+      return;
+    }
+    setIntroWordId(null);
     setBubbleText(current.spokenOrder);
     void voiceEngine.speakText(current.spokenOrder);
     setShowHint(index === 0);
@@ -2960,7 +3440,14 @@ export function FeedMonsterGame({
     return () => {
       if (idleTimer.current) window.clearTimeout(idleTimer.current);
     };
-  }, [index, current]);
+  }, [index, current, seenIntroIds]);
+
+  const visibleOptions = useMemo(() => {
+    if (!current) return [];
+    if (missesOnCurrent < 2) return current.options;
+    const distractor = current.options.find((o) => o.id !== current.targetWord.id);
+    return distractor ? [current.targetWord, distractor] : [current.targetWord];
+  }, [current, missesOnCurrent]);
 
   const handleFeed = (item: WordItem) => {
     if (!current || doneStars !== null) return;
@@ -2971,8 +3458,18 @@ export function FeedMonsterGame({
       setMood('happy');
       const nextFed = fedCount + 1;
       if (nextFed >= current.targetCount) {
-        dispatch({ type: 'RECORD_WORD_RESULT', wordId: item.id, isCorrect: true });
-        if (index + 1 >= prompts.length) {
+        const assisted = showHint || missesOnCurrent >= 2;
+        const firstTry = !current.isRetry && missesOnCurrent === 0;
+        dispatch({
+          type: 'RECORD_WORD_RESULT',
+          wordId: item.id,
+          isCorrect: true,
+          firstTry,
+          assisted,
+          gameKind: 'feed-monster',
+          skillTag: 'listening',
+        });
+        if (index + 1 >= queue.length) {
           dispatch({ type: 'ADD_STARS', amount: 4 });
           sfxEngine.play('fanfare');
           setDoneStars(4);
@@ -2980,6 +3477,7 @@ export function FeedMonsterGame({
           window.setTimeout(() => {
             setMood('idle');
             setFedCount(0);
+            setMissesOnCurrent(0);
             setIndex((i) => i + 1);
           }, 550);
         }
@@ -2989,7 +3487,20 @@ export function FeedMonsterGame({
     } else {
       sfxEngine.play('burp');
       setMood('burp');
-      dispatch({ type: 'RECORD_WORD_RESULT', wordId: current.targetWord.id, isCorrect: false });
+      const nextMisses = missesOnCurrent + 1;
+      setMissesOnCurrent(nextMisses);
+      if (nextMisses === 1 && !current.isRetry) {
+        setQueue((prev) => [...prev, { ...current, isRetry: true }]);
+      }
+      dispatch({
+        type: 'RECORD_WORD_RESULT',
+        wordId: current.targetWord.id,
+        isCorrect: false,
+        firstTry: !current.isRetry && nextMisses === 1,
+        assisted: false,
+        gameKind: 'feed-monster',
+        skillTag: 'listening',
+      });
       const funnyMsg = `Oops! That's ${item.article} ${item.word}! ${current.spokenOrder}`;
       setBubbleText(funnyMsg);
       void voiceEngine.speakText(funnyMsg);
@@ -3004,7 +3515,7 @@ export function FeedMonsterGame({
           <span>← Map</span>
         </StorybookButton>
         <div className="px-4 py-2 rounded-full bg-white border-[3px] border-[#382C4E] font-black">
-          {index + 1} / {prompts.length}
+          {index + 1} / {queue.length}
         </div>
         <StorybookButton
           color="#BDE6F9"
@@ -3029,25 +3540,40 @@ export function FeedMonsterGame({
           </div>
 
           <div className="grid grid-cols-2 gap-3 relative">
-            {current.options.map((opt, idx) => (
-              <button
-                key={opt.id}
-                type="button"
-                data-testid={`food-option-${opt.id}`}
-                onClick={() => handleFeed(opt)}
-                className="relative bg-white rounded-3xl border-[3px] border-[#382C4E] shadow-[0_5px_0_#382C4E] p-3 flex flex-col items-center gap-1 min-w-[110px] min-h-[104px] active:translate-y-1"
-              >
-                <WordIllustration wordId={opt.id} size={64} />
-                {state.selectedTier > 1 && <span className="font-black text-sm">{opt.word}</span>}
-                {idx === 0 && (
-                  <div className="absolute -bottom-3 -right-3">
-                    <AnimatedHandHint visible={showHint} />
-                  </div>
-                )}
-              </button>
-            ))}
+            {visibleOptions.map((opt, idx) => {
+              const highlightScaffold = missesOnCurrent >= 2 && opt.id === current.targetWord.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`food-option-${opt.id}`}
+                  onClick={() => handleFeed(opt)}
+                  className={`relative bg-white rounded-3xl border-[3px] border-[#382C4E] shadow-[0_5px_0_#382C4E] p-3 flex flex-col items-center gap-1 min-w-[110px] min-h-[104px] active:translate-y-1 ${
+                    highlightScaffold ? 'ring-4 ring-[#69DB7C]' : ''
+                  }`}
+                >
+                  <WordIllustration wordId={opt.id} size={64} />
+                  {state.selectedTier > 1 && <span className="font-black text-sm">{opt.word}</span>}
+                  {idx === 0 && (
+                    <div className="absolute -bottom-3 -right-3">
+                      <AnimatedHandHint visible={showHint} />
+                    </div>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
+      )}
+
+      {current && introWordId === current.targetWord.id && (
+        <WarmIntroCard
+          word={current.targetWord}
+          onReady={() => {
+            setSeenIntroIds((prev) => ({ ...prev, [current.targetWord.id]: true }));
+            setIntroWordId(null);
+          }}
+        />
       )}
 
       {doneStars !== null && (
@@ -3228,6 +3754,20 @@ export function WordTrainGame({
       [subject!.audioKey, verb!.audioKey, complement!.audioKey],
       check.sentence
     );
+
+    for (const wordId of [subject?.actorId, complement?.propId]) {
+      if (wordId) {
+        dispatch({
+          type: 'RECORD_WORD_RESULT',
+          wordId,
+          isCorrect: true,
+          firstTry: true,
+          assisted: false,
+          gameKind: 'word-train',
+          skillTag: 'grammar',
+        });
+      }
+    }
 
     const nextCount = builtCount + 1;
     setBuiltCount(nextCount);
@@ -3431,7 +3971,7 @@ Expected: FAIL.
 Create `src/features/games/bubblePop/bubblePopLogic.ts`:
 ```ts
 import { getWordsForIsland } from '../../../curriculum/curriculumRepository';
-import { selectWeightedWords, type MasteryRecord } from '../../../curriculum/leitnerScheduler';
+import { composeRoundWords, type MasteryRecord } from '../../../curriculum/leitnerScheduler';
 import type { DifficultyTier, IslandId, WordItem } from '../../../curriculum/types';
 
 export interface BubblePrompt {
@@ -3461,7 +4001,7 @@ export function generateBubblePrompts(
   count = 5
 ): BubblePrompt[] {
   const pool = getWordsForIsland(islandId, tier);
-  const targets = selectWeightedWords(pool, masteryMap, count, Date.now());
+  const targets = composeRoundWords(pool, masteryMap, count, Date.now());
   const alphabet = ['a', 'e', 'i', 'o', 'u', 'b', 'c', 'p', 't', 'r', 's'];
 
   return targets.map((target) => {
@@ -3482,12 +4022,14 @@ export function generateBubblePrompts(
 Create `src/features/games/bubblePop/BubblePopGame.tsx`:
 ```tsx
 import { useEffect, useMemo, useState } from 'react';
-import { generateBubblePrompts, splitPhonicsGap } from './bubblePopLogic';
+import { generateBubblePrompts, splitPhonicsGap, type BubblePrompt } from './bubblePopLogic';
 import { useGame } from '../../../state/GameContext';
 import type { IslandId, WordItem } from '../../../curriculum/types';
+import type { SkillTag } from '../../../curriculum/leitnerScheduler';
 import { StorybookButton } from '../../../shared/components/StorybookButton';
 import { WordIllustration } from '../../../shared/art/WordIllustration';
 import { StarBurstOverlay } from '../../../shared/components/StarBurstOverlay';
+import { WarmIntroCard } from '../../../shared/components/WarmIntroCard';
 import { sfxEngine } from '../../../core/audio/sfxEngine';
 import { voiceEngine } from '../../../core/audio/voiceEngine';
 
@@ -3499,43 +4041,86 @@ export function BubblePopGame({
   onBack: () => void;
 }) {
   const { state, dispatch } = useGame();
-  const prompts = useMemo(
+  const initialPrompts = useMemo(
     () => generateBubblePrompts(islandId, state.selectedTier, state.wordMastery, 5),
     [islandId, state.selectedTier]
   );
 
+  const [queue, setQueue] = useState<Array<BubblePrompt & { isRetry?: boolean }>>(initialPrompts);
   const [index, setIndex] = useState(0);
   const [spelled, setSpelled] = useState('');
+  const [missesOnCurrent, setMissesOnCurrent] = useState(0);
+  const [introWordId, setIntroWordId] = useState<string | null>(null);
+  const [seenIntroIds, setSeenIntroIds] = useState<Record<string, boolean>>({});
   const [wiggleId, setWiggleId] = useState<string | null>(null);
   const [doneStars, setDoneStars] = useState<number | null>(null);
 
-  const current = prompts[index];
+  const current = queue[index];
 
   useEffect(() => {
     if (!current) return;
     setSpelled('');
+    const rec = state.wordMastery[current.target.id];
+    const isBrandNew = !rec || rec.box === 0;
+    if (isBrandNew && !seenIntroIds[current.target.id] && !current.isRetry) {
+      setIntroWordId(current.target.id);
+      return;
+    }
+    setIntroWordId(null);
     void voiceEngine.speakWord(current.target.audioKey, current.target.word);
-  }, [index, current]);
+  }, [index, current, seenIntroIds]);
 
-  const advanceRound = (wordId: string) => {
-    dispatch({ type: 'RECORD_WORD_RESULT', wordId, isCorrect: true });
-    if (index + 1 >= prompts.length) {
+  const advanceRound = (wordId: string, skillTag: SkillTag) => {
+    const firstTry = !current?.isRetry && missesOnCurrent === 0;
+    const assisted = missesOnCurrent >= 2;
+    dispatch({
+      type: 'RECORD_WORD_RESULT',
+      wordId,
+      isCorrect: true,
+      firstTry,
+      assisted,
+      gameKind: 'bubble-pop',
+      skillTag,
+    });
+    if (index + 1 >= queue.length) {
       dispatch({ type: 'ADD_STARS', amount: 4 });
       sfxEngine.play('fanfare');
       setDoneStars(4);
     } else {
-      window.setTimeout(() => setIndex((i) => i + 1), 450);
+      window.setTimeout(() => {
+        setMissesOnCurrent(0);
+        setIndex((i) => i + 1);
+      }, 450);
     }
+  };
+
+  const recordMiss = (skillTag: SkillTag) => {
+    if (!current) return;
+    const nextMisses = missesOnCurrent + 1;
+    setMissesOnCurrent(nextMisses);
+    if (nextMisses === 1 && !current.isRetry) {
+      setQueue((prev) => [...prev, { ...current, isRetry: true }]);
+    }
+    dispatch({
+      type: 'RECORD_WORD_RESULT',
+      wordId: current.target.id,
+      isCorrect: false,
+      firstTry: !current.isRetry && nextMisses === 1,
+      assisted: false,
+      gameKind: 'bubble-pop',
+      skillTag,
+    });
   };
 
   const handleTier1Pop = (choice: WordItem) => {
     if (!current) return;
     if (choice.id === current.target.id) {
       sfxEngine.play('pop');
-      advanceRound(current.target.id);
+      advanceRound(current.target.id, 'listening');
     } else {
       sfxEngine.play('boing');
       setWiggleId(choice.id);
+      recordMiss('listening');
       void voiceEngine.speakWord(choice.audioKey, choice.word);
       window.setTimeout(() => setWiggleId(null), 500);
     }
@@ -3546,9 +4131,10 @@ export function BubblePopGame({
     if (letter === current.missingLetter) {
       sfxEngine.play('pop');
       void voiceEngine.speakWord(current.target.audioKey, current.target.word);
-      advanceRound(current.target.id);
+      advanceRound(current.target.id, 'phonics');
     } else {
       sfxEngine.play('boing');
+      recordMiss('phonics');
       void voiceEngine.speakText(letter);
     }
   };
@@ -3563,16 +4149,21 @@ export function BubblePopGame({
       void voiceEngine.speakText(letter);
       if (next === current.target.word) {
         void voiceEngine.speakWord(current.target.audioKey, current.target.word);
-        advanceRound(current.target.id);
+        advanceRound(current.target.id, 'spelling');
       }
     } else {
       sfxEngine.play('boing');
+      recordMiss('spelling');
       void voiceEngine.speakText(letter);
     }
   };
 
   if (!current) return null;
   const gap = splitPhonicsGap(current.target);
+  const tier1Choices =
+    missesOnCurrent >= 2
+      ? current.pictureChoices.filter((c, i) => c.id === current.target.id || i === 0).slice(0, 2)
+      : current.pictureChoices;
 
   return (
     <div className="flex-1 flex flex-col justify-between relative">
@@ -3581,7 +4172,7 @@ export function BubblePopGame({
           <span>← Map</span>
         </StorybookButton>
         <div className="px-4 py-2 rounded-full bg-white border-[3px] border-[#382C4E] font-black">
-          🫧 {index + 1} / {prompts.length}
+          🫧 {index + 1} / {queue.length}
         </div>
         <StorybookButton
           color="#BDE6F9"
@@ -3593,19 +4184,22 @@ export function BubblePopGame({
 
       {state.selectedTier === 1 ? (
         <div className="flex-1 flex items-center justify-center gap-5 flex-wrap">
-          {current.pictureChoices.map((choice) => (
-            <button
-              key={choice.id}
-              type="button"
-              data-testid={`bubble-item-${choice.id}`}
-              onClick={() => handleTier1Pop(choice)}
-              className={`w-28 h-28 rounded-full bg-[#E6F7FF]/90 border-4 border-[#382C4E] shadow-lg flex items-center justify-center animate-gentle-bounce ${
-                wiggleId === choice.id ? 'scale-90 opacity-60' : ''
-              }`}
-            >
-              <WordIllustration wordId={choice.id} size={74} />
-            </button>
-          ))}
+          {tier1Choices.map((choice) => {
+            const highlightScaffold = missesOnCurrent >= 2 && choice.id === current.target.id;
+            return (
+              <button
+                key={choice.id}
+                type="button"
+                data-testid={`bubble-item-${choice.id}`}
+                onClick={() => handleTier1Pop(choice)}
+                className={`w-28 h-28 rounded-full bg-[#E6F7FF]/90 border-4 border-[#382C4E] shadow-lg flex items-center justify-center animate-gentle-bounce ${
+                  wiggleId === choice.id ? 'scale-90 opacity-60' : ''
+                } ${highlightScaffold ? 'ring-4 ring-[#69DB7C]' : ''}`}
+              >
+                <WordIllustration wordId={choice.id} size={74} />
+              </button>
+            );
+          })}
         </div>
       ) : (
         <div className="flex-1 flex flex-col items-center justify-center gap-4">
@@ -3639,6 +4233,16 @@ export function BubblePopGame({
             ))}
           </div>
         </div>
+      )}
+
+      {introWordId === current.target.id && (
+        <WarmIntroCard
+          word={current.target}
+          onReady={() => {
+            setSeenIntroIds((prev) => ({ ...prev, [current.target.id]: true }));
+            setIntroWordId(null);
+          }}
+        />
       )}
 
       {doneStars !== null && <StarBurstOverlay starsEarned={doneStars} onContinue={onBack} />}
