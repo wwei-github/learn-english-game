@@ -151,6 +151,7 @@ export function FeedMonsterGame({
             setMood('idle');
             setFedCount(0);
             setMissesOnCurrent(0);
+            setBubbleText('');
             setIndex((i) => i + 1);
           }, 550);
         }
@@ -254,6 +255,7 @@ export function FeedMonsterGame({
         <WarmIntroCard
           word={current.targetWord}
           onReady={() => {
+            setBubbleText(current.spokenOrder);
             setSeenIntroIds((prev) => ({ ...prev, [current.targetWord.id]: true }));
             setIntroWordId(null);
           }}
