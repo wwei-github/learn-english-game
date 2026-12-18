@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { App } from '../../App';
+import { createDefaultProgressState, saveProgressState } from '../../core/storage/progressStore';
+import { createInitialMastery } from '../../curriculum/leitnerScheduler';
 import { GameProvider } from '../../state/GameContext';
 import { HomeMapScreen } from '../homeMap/HomeMapScreen';
 import { StickerBookScreen } from '../stickerBook/StickerBookScreen';
@@ -33,6 +36,7 @@ describe('HomeMap & ParentGate', () => {
     );
 
     expect(screen.getByTestId('island-lock-cozy-home')).toBeInTheDocument();
+    expect(screen.getByTestId('hud-mastered-count').className).toContain('min-h-[56px]');
 
     fireEvent.click(screen.getByTestId('parent-gate-button'));
     expect(screen.getByTestId('parent-math-challenge')).toBeInTheDocument();
@@ -62,8 +66,20 @@ describe('HomeMap & ParentGate', () => {
     expect(onNavigate).toHaveBeenCalledWith({ name: 'sticker-book' });
   });
 
-  it('shows locked silhouettes, mastered counter, and filters in StickerBookScreen', () => {
-    window.localStorage.clear();
+  it('shows locked silhouettes, mastered counter, touch-sized filters, and due badges in StickerBookScreen', () => {
+    const seeded = createDefaultProgressState();
+    seeded.unlockedStickers = ['apple'];
+    seeded.wordMastery = {
+      apple: {
+        ...createInitialMastery('apple'),
+        box: 2,
+        correctCount: 2,
+        attemptCount: 2,
+        nextReviewAt: Date.now() - 1000,
+      },
+    };
+    saveProgressState(seeded);
+
     render(
       <GameProvider>
         <StickerBookScreen onBack={() => {}} />
@@ -73,10 +89,36 @@ describe('HomeMap & ParentGate', () => {
     expect(screen.getByTestId('sticker-mastered-count')).toHaveTextContent('0 / 60');
     expect(screen.getByTestId('art-apple')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('👑 Mastered'));
+    const allBtn = screen.getByRole('button', { name: 'All' });
+    const masteredBtn = screen.getByRole('button', { name: '👑 Mastered' });
+    const reviewBtn = screen.getByRole('button', { name: '💧 Review' });
+    expect(allBtn.className).toContain('min-h-[56px]');
+    expect(masteredBtn.className).toContain('min-h-[56px]');
+    expect(reviewBtn.className).toContain('min-h-[56px]');
+
+    fireEvent.click(reviewBtn);
+    const appleArt = screen.getByTestId('art-apple');
+    const appleCard = appleArt.closest('button');
+    expect(appleCard).not.toBeNull();
+    expect(within(appleCard as HTMLElement).getByText('💧')).toBeInTheDocument();
+    expect(screen.queryByTestId('art-banana')).not.toBeInTheDocument();
+
+    fireEvent.click(masteredBtn);
     expect(screen.queryByTestId('art-apple')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('All'));
+    fireEvent.click(allBtn);
     expect(screen.getByTestId('art-apple')).toBeInTheDocument();
+  });
+
+  it('shows a Map back button fallback for unhandled routes instead of a blank screen', () => {
+    window.localStorage.clear();
+    render(<App />);
+
+    fireEvent.click(screen.getByText('🏡 Treehouse'));
+    const backBtn = screen.getByRole('button', { name: /← Map/ });
+    expect(backBtn).toBeInTheDocument();
+
+    fireEvent.click(backBtn);
+    expect(screen.getByTestId('hud-mastered-count')).toBeInTheDocument();
   });
 });

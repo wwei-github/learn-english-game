@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { getAllWords } from '../../curriculum/curriculumRepository';
 import {
   getMasteryStats,
+  isWordDue,
   isWordFullyMastered,
-  needsPolish,
 } from '../../curriculum/leitnerScheduler';
+import { useDeviceClass } from '../../core/layout/SafePlayStage';
 import { useGame } from '../../state/GameContext';
 import { WordIllustration } from '../../shared/art/WordIllustration';
 import { StorybookButton } from '../../shared/components/StorybookButton';
@@ -15,6 +16,9 @@ type StickerFilter = 'all' | 'mastered' | 'review';
 /** Displays collected and locked word stickers with mastery filters and tap-to-pronounce audio. */
 export function StickerBookScreen({ onBack }: { onBack: () => void }) {
   const { state } = useGame();
+  const device = useDeviceClass();
+  const touchTargetClass =
+    device === 'expanded' ? 'min-h-[72px] min-w-[72px]' : 'min-h-[56px] min-w-[56px]';
   const [filter, setFilter] = useState<StickerFilter>('all');
   const words = getAllWords();
   const now = Date.now();
@@ -23,7 +27,7 @@ export function StickerBookScreen({ onBack }: { onBack: () => void }) {
   const visibleWords = words.filter((word) => {
     const rec = state.wordMastery[word.id];
     if (filter === 'mastered') return isWordFullyMastered(rec);
-    if (filter === 'review') return Boolean(rec && rec.box >= 1 && rec.nextReviewAt <= now);
+    if (filter === 'review') return isWordDue(rec, now);
     return true;
   });
 
@@ -53,7 +57,7 @@ export function StickerBookScreen({ onBack }: { onBack: () => void }) {
             key={tab}
             type="button"
             onClick={() => setFilter(tab)}
-            className={`px-4 py-1.5 rounded-full border-2 border-[#382C4E] font-black text-sm ${
+            className={`${touchTargetClass} px-4 py-1.5 rounded-full border-2 border-[#382C4E] font-black text-sm flex items-center justify-center ${
               filter === tab ? 'bg-[#BDE6F9]' : 'bg-white'
             }`}
           >
@@ -67,7 +71,7 @@ export function StickerBookScreen({ onBack }: { onBack: () => void }) {
           const rec = state.wordMastery[word.id];
           const unlocked = state.parentUnlockAll || state.unlockedStickers.includes(word.id);
           const mastered = isWordFullyMastered(rec);
-          const polish = needsPolish(rec, now);
+          const due = isWordDue(rec, now);
           const boxStars = mastered ? '👑' : rec?.box === 3 ? '⭐⭐' : rec?.box === 2 ? '⭐' : '';
 
           return (
@@ -81,7 +85,7 @@ export function StickerBookScreen({ onBack }: { onBack: () => void }) {
                 mastered ? 'bg-[#FFF9DB] border-[#F59F00]' : 'bg-white/95 border-[#382C4E]'
               }`}
             >
-              {polish && <span className="absolute top-1.5 right-2 text-sm">💧</span>}
+              {due && <span className="absolute top-1.5 right-2 text-sm">💧</span>}
               {boxStars && <span className="absolute top-1.5 left-2 text-xs">{boxStars}</span>}
               <WordIllustration wordId={word.id} size={54} silhouette={!unlocked} />
               <span className="text-sm font-extrabold">

@@ -3,6 +3,7 @@ import { getAllWords, getIslands } from '../../curriculum/curriculumRepository';
 import { getMasteryStats } from '../../curriculum/leitnerScheduler';
 import { ISLAND_2_STAR_THRESHOLD, isIslandUnlocked } from '../../state/progressReducer';
 import { useGame } from '../../state/GameContext';
+import { useDeviceClass } from '../../core/layout/SafePlayStage';
 import { StorybookButton } from '../../shared/components/StorybookButton';
 import { ParentGateModal } from '../parentGate/ParentGateModal';
 import type { IslandId } from '../../curriculum/types';
@@ -18,6 +19,9 @@ export type AppRoute =
 /** World hub displaying player HUD, unlocked islands with mini-game entries, and Parent Gate access. */
 export function HomeMapScreen({ onNavigate }: { onNavigate: (route: AppRoute) => void }) {
   const { state } = useGame();
+  const device = useDeviceClass();
+  const touchTargetClass =
+    device === 'expanded' ? 'min-h-[72px] min-w-[72px]' : 'min-h-[56px] min-w-[56px]';
   const [parentOpen, setParentOpen] = useState(false);
   const islands = getIslands();
   const stats = getMasteryStats(getAllWords(), state.wordMastery, Date.now());
@@ -34,7 +38,7 @@ export function HomeMapScreen({ onNavigate }: { onNavigate: (route: AppRoute) =>
             type="button"
             data-testid="hud-mastered-count"
             onClick={() => onNavigate({ name: 'sticker-book' })}
-            className="px-3.5 py-2 rounded-full bg-[#FFF9DB] border-[3px] border-[#382C4E] font-black text-base shadow-sm active:scale-95"
+            className={`${touchTargetClass} px-3.5 py-2 rounded-full bg-[#FFF9DB] border-[3px] border-[#382C4E] font-black text-base shadow-sm active:scale-95 flex items-center justify-center`}
           >
             👑 {stats.masteredCount} / {stats.totalWords}
           </button>

@@ -65,6 +65,11 @@ export function needsPolish(record: MasteryRecord | undefined, nowMs: number): b
   return Boolean(record && record.box === 4 && record.nextReviewAt <= nowMs);
 }
 
+/** Returns true when a learned word (Box 1-4) is due for review. */
+export function isWordDue(record: MasteryRecord | undefined, nowMs: number): boolean {
+  return Boolean(record && record.box >= 1 && record.nextReviewAt <= nowMs);
+}
+
 /** Updates a word's Leitner box and skill badges after an attempt. */
 export function recordAnswer(
   record: MasteryRecord,
@@ -250,7 +255,7 @@ export function getMasteryStats(
     } else {
       learningCount += 1;
     }
-    if (rec.nextReviewAt <= nowMs) {
+    if (isWordDue(rec, nowMs)) {
       dueCount += 1;
     }
   }
