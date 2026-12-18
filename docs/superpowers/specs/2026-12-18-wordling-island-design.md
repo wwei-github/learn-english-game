@@ -2,7 +2,7 @@
 
 > **文档状态**：已确认设计方案，待评审后进入实施计划阶段  
 > **目标平台**：Android 手机/平板（APK / AAB）、iPhone（iOS IPA）、iPad（iPadOS Universal IPA）  
-> **技术栈**：Flutter（单一代码库、锁定横屏、100% 离线优先）
+> **技术栈**：React 19 + TypeScript + Vite + Tailwind CSS + Capacitor（单一代码库、锁定横屏、100% 离线优先，支持局域网真机热调与 PWA 离线试玩）
 
 ---
 
@@ -30,7 +30,7 @@
    - **100% 离线可玩**：所有课程数据、插画资源、核心音频及学习进度全部本地存储。
 5. **柔和绘本视觉风格**
    - 采用护眼暖色系马卡龙/粉彩绘本风（Soft Storybook Illustration），大圆角卡片与无锐角交互控件。
-   - 主体插画采用高分辨矢量绘制（`CustomPainter` / 矢量 SVG），确保在手机小屏与 iPad Retina 大屏下均保持锐利不失真。
+   - 主体插画采用高分辨矢量绘制（SVG 矢量插画），确保在手机小屏与 iPad Retina 大屏下均保持锐利不失真。
 6. **锁定横屏（Landscape）**
    - Android、iOS、iPadOS 三端统一锁定横屏方向，提供宽画幅绘本构图与适合双手/双人共玩的稳定交互空间。
 7. **全英文家长门（Parent Gate）**
@@ -50,8 +50,8 @@
 | **Tier 2** | **Sprouts**<br>（6–8 岁 / 小学低年级） | 整词认读、自然拼读缺字母补全、3–5 词造句 | 食物扩展、房间家具、衣物、方位状态、常用动词 | `am / is / are`、`This is / These are`、介词（`in / on / under`）、`I want / I like / I have` |
 | **Tier 3** | **Explorers**<br>（8–12 岁 / 小学中高年级） | 完整拼写、句型构建、时态与比较级辨析 | 扩展名词与动作短语、形容词比较、时间状态表达 | 现在进行时（`is sleeping / are eating`）、一般过去时（`ate / went / played`）、疑问句（`Where is...?`）、比较级（`bigger / faster`） |
 
-### 2.2 Phase 1 MVP 课程内容规划（数据驱动 JSON）
-首版（MVP）包含 **2 座完整主题岛屿**，共覆盖 **60 个高频核心词** 与 **6 组以上核心语法模板**，全部以结构化 JSON 存放在 `assets/curriculum/` 中，后续扩充岛屿或词库无需改动游戏引擎代码：
+### 2.2 Phase 1 MVP 课程内容规划（数据驱动结构化模块）
+首版（MVP）包含 **2 座完整主题岛屿**，共覆盖 **60 个高频核心词** 与 **6 组以上核心语法模板**，全部以结构化数据存放在 `src/curriculum/data/` 中，后续扩充岛屿或词库无需改动游戏引擎代码：
 
 1. **Island 1 — Fruit Meadow（水果草地）**（约 30 词）
    - 词汇类别：水果（`apple`, `banana`, `orange`, `pear`, `grape`, `peach`, `watermelon`, `strawberry` 等）、颜色（`red`, `yellow`, `green`, `purple`, `orange`）、大小与数字（`big`, `small`, `one`–`five`）、基础动词（`eat`, `wash`, `cut`, `pick`, `want`）。
@@ -143,108 +143,120 @@
 
 ---
 
-## 4. Flutter 三端架构与打包方案（Android / iOS / iPadOS）
+## 4. React + Vite + Capacitor 三端架构与打包方案（Android / iOS / iPadOS）
 
 ### 4.1 工程目录与模块化边界
-采用清晰的分层模块化结构，所有状态使用轻量稳定的 `provider` + `ChangeNotifier` 管理（避免引入复杂代码生成器的构建脆弱性）：
+采用清晰的分层模块化结构，所有状态通过轻量稳定的 React `useReducer` + Context 管理（零外部状态库或代码生成器的构建脆弱性）：
 
 ```text
-lib/
-├── main.dart                         # 应用入口、锁定横屏、依赖注入与零中文主题配置
+src/
+├── main.tsx                               # 应用入口、首次交互激活音频、PWA 注册
+├── App.tsx                                # 根路由与全局 GameProvider
 ├── core/
-│   ├── theme/storybook_theme.dart    # 绘本色彩板、圆角、大号儿童易读字体规范
-│   ├── layout/safe_play_stage.dart   # 三端响应式断点 (compact/medium/expanded) 与 SafeArea 容器
-│   ├── audio/voice_engine.dart       # 离线优先双层语音引擎 (预录音频 + 词块拼接 + TTS 兜底)
-│   ├── audio/sfx_engine.dart         # 轻快音效引擎 (气泡破裂、磁吸弹开、星星收集)
-│   └── storage/progress_store.dart   # 版本化 JSON 本地持久化 (shared_preferences)
+│   ├── theme/storybook.css                # 绘本色彩 tokens、圆角规范与防误触 CSS (touch-action: none, user-select: none, -webkit-touch-callout: none, overscroll-behavior: none)
+│   ├── layout/SafePlayStage.tsx           # 三端响应式横屏视口 (compact/medium/expanded)、CSS env(safe-area-inset-*) 与纯图标横屏旋转提示
+│   ├── audio/voiceEngine.ts               # 离线优先双层语音引擎 (首次触摸解锁 + public/audio/en/<key>.m4a 顺序播放与防重叠 + speechSynthesis en-US 兜底)
+│   ├── audio/sfxEngine.ts                 # Web Audio API 合成儿童音效 (气泡破裂、磁吸弹开、火车汽笛、星星欢呼、打嗝音效，零外部音效资源依赖)
+│   └── storage/progressStore.ts           # 版本化 JSON 本地持久化 (localStorage schemaVersion: 1，支持损坏存档安全回退)
 ├── curriculum/
-│   ├── models/                       # WordItem, GrammarPattern, SentenceTemplate, IslandConfig, DifficultyTier
-│   ├── curriculum_repository.dart    # 从 assets/curriculum/*.json 加载与校验课程数据
-│   ├── leitner_scheduler.dart        # 隐形艾宾浩斯复习调度与选题权重计算
-│   └── word_train_validator.dart     # 主谓一致/单复数/介词搭配及 Silly Mode 校验器
+│   ├── types.ts                           # WordItem, GrammarPattern, SentenceTemplate, IslandConfig, DifficultyTier 等核心类型
+│   ├── data/
+│   │   ├── fruitMeadow.ts                 # Island 1 (Fruit Meadow) 30 词与语法模板
+│   │   └── cozyHome.ts                    # Island 2 (Cozy Home) 30 词与语法模板
+│   ├── curriculumRepository.ts            # 课程数据检索、分岛/分难度筛选与校验
+│   ├── leitnerScheduler.ts                # 隐形艾宾浩斯复习调度与选题权重计算
+│   └── wordTrainValidator.ts              # 主谓一致/单复数/介词搭配及 Silly Mode 校验器
 ├── state/
-│   ├── game_session_controller.dart  # 单局 5 题状态、星数结算、引导计时
-│   ├── progress_controller.dart      # 全局 Stars、Leitner 掌握度、解锁状态、Tier 设置
-│   └── treehouse_controller.dart     # 树屋物品坐标、孵化进度与宠物互动状态
+│   ├── progressReducer.ts                 # 全局 Stars、Leitner 掌握度、双线解锁状态、Tier 设置的纯函数 Reducer
+│   └── GameContext.tsx                    # React Context 封装与持久化自动同步
 ├── features/
-│   ├── home_map/                     # 全景岛屿地图与岛屿解锁动画
+│   ├── homeMap/                           # 全景岛屿地图、HUD 与热气球解锁动画
 │   ├── games/
-│   │   ├── feed_monster/             # 喂食小怪兽
-│   │   ├── word_train/               # 造句小火车与 Silly Mode 演练舞台
-│   │   └── bubble_pop/               # 泡泡捕词 / 自然拼读 / 拼写
-│   ├── treehouse/                    # 可交互树屋养成空间
-│   ├── sticker_book/                 # 全语音单词贴纸收集册
-│   └── parent_gate/                  # 长按/算术验证门及分级、全解锁控制面板
+│   │   ├── feedMonster/                   # 喂食小怪兽
+│   │   ├── wordTrain/                     # 造句小火车与 LiveSentenceStage 演练舞台
+│   │   └── bubblePop/                     # 泡泡捕词 / 自然拼读 / 拼写
+│   ├── treehouse/                         # 可交互树屋养成空间
+│   ├── stickerBook/                       # 全语音单词贴纸收集册
+│   └── parentGate/                        # 长按/算术验证门及分级、全解锁、音频与重置面板
 └── shared/
-    └── widgets/                      # AnimatedHandHint, StorybookButton, StarBurstOverlay, 矢量绘本图形组件
+    ├── art/WordIllustration.tsx           # 全量 60 词 + 角色/怪兽/家具矢量 SVG 插画组件
+    ├── hooks/usePointerDrag.ts            # 基于 Pointer Events + setPointerCapture 的统一拖拽 Hook（兼容手指、多点触控、Apple Pencil、鼠标）
+    └── components/                        # AnimatedHandHint, StorybookButton, StarBurstOverlay
+tool/
+└── generate-audio.mjs                     # macOS say + afconvert 离线 .m4a 语音包批量生成脚本 (输出至 public/audio/en/)
 ```
 
 ### 4.2 三端横屏响应式适配（“延展背景 + 安全交互区”架构）
 手机（如 `19.5:9` 的 iPhone / Android）与 iPad（`4:3`）横屏纵横比差异极大，本项目采用双层视口架构消除黑边与元素裁切：
 
 1. **系统级横屏锁定**
-   - `main.dart`：`SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight])` + 沉浸式全屏状态栏策略。
+   - 原生层运行时通过 `@capacitor/screen-orientation` 锁定横屏。
    - Android (`android/app/src/main/AndroidManifest.xml`)：`android:screenOrientation="sensorLandscape"`。
-   - iOS & iPadOS (`ios/Runner/Info.plist`)：`UISupportedInterfaceOrientations` 与 `UISupportedInterfaceOrientations~ipad` 均仅保留 `UIInterfaceOrientationLandscapeLeft` 和 `UIInterfaceOrientationLandscapeRight`，并设置 `UIRequiresFullScreen = true`（确保 iPad 保持全屏横屏游戏体验，不被分屏压缩）。
+   - iOS & iPadOS (`ios/App/App/Info.plist`)：`UISupportedInterfaceOrientations` 与 `UISupportedInterfaceOrientations~ipad` 均仅保留 `UIInterfaceOrientationLandscapeLeft` 和 `UIInterfaceOrientationLandscapeRight`，并设置 `UIRequiresFullScreen = true`（确保 iPad 保持全屏横屏游戏体验，不被分屏压缩）。
+   - 浏览器/PWA 试玩兜底：当在手机浏览器竖屏打开时，`SafePlayStage` 显示**纯图标横屏旋转引导**（旋转设备图标 + 箭头，零文字提示）。
 2. **延展背景层（Bleeding Scenic Backdrop）**
-   - 天空、云朵、草地、海浪、远山等绘本背景采用 `BoxFit.cover` 全屏铺满：手机横向视野更宽广，iPad 上下天空与草地层次更舒展，**绝不出现黑边或拉伸变形**。
+   - 天空、云朵、草地、海浪、远山等绘本背景采用全屏铺满（`object-fit: cover` / 延展矢量 SVG）：手机横向视野更宽广，iPad 上下天空与草地层次更舒展，**绝不出现黑边或拉伸变形**。
 3. **安全交互区（`SafePlayStage` + 3 档断点）**
-   - 使用 `SafeArea` 自动避开 iPhone 灵动岛/刘海及底部 Home Indicator 区域，再通过 `LayoutBuilder` 划分三档设备类型（基于 `shortestSide` 与可用宽度）：
-     - **`DeviceClass.compact`（手机，`shortestSide < 600dp`）**：交互按钮与拖拽热区不小于 `56x56dp`，同时展示选项控制在 3–4 张以防拥挤。
-     - **`DeviceClass.medium`（折叠屏 / 小尺寸平板，`600dp <= shortestSide < 840dp`）**：画布表演区与词卡区按黄金比例舒展排列。
-     - **`DeviceClass.expanded`（iPad / 大屏平板，`shortestSide >= 840dp`）**：拖拽卡片热区放大至 `72x72dp` 以上，居中收束最大交互跨度避免儿童手臂过度伸展；支持**多点触控**（家长可在 iPad 上陪孩子一起拖拽）并原生兼容手指与 Apple Pencil 拖拽。
+   - 结合 CSS `env(safe-area-inset-*)` 自动避开 iPhone 灵动岛/刘海及底部 Home Indicator 区域，依据视口 `min(width, height)` 划分三档断点：
+     - **`compact`（手机，短边 `< 600px`）**：交互按钮与拖拽热区不小于 `56x56px`，同时展示选项控制在 3–4 张以防拥挤。
+     - **`medium`（折叠屏 / 小尺寸平板，`600px <= 短边 < 840px`）**：画布表演区与词卡区按黄金比例舒展排列。
+     - **`expanded`（iPad / 大屏平板，短边 `>= 840px`）**：拖拽卡片热区放大至 `72x72px` 以上，居中收束最大交互跨度避免儿童手臂过度伸展；基于 Pointer Events 原生支持多点触控共玩（家长可陪孩子同时拖拽）与 Apple Pencil 操作。
+   - 全局防误触规则：在 `storybook.css` 中禁用双击缩放、长按弹出系统菜单与橡皮筋回弹（`touch-action: none`、`user-select: none`、`-webkit-touch-callout: none`、`overscroll-behavior: none`）。
 
 ### 4.3 离线优先双层英语语音管线
-1. **第一层：内置高清语音包（`assets/audio/en/*.m4a`）**
+1. **第一层：内置高清语音包（`public/audio/en/<key>.m4a`）**
    - 所有核心单词、自然拼读音素（`/æ/`, `/k/` 等）与常用句子块（如 `the_cat.m4a`、`is_sleeping.m4a`、`in_the_cup.m4a`）以压缩 `.m4a` 格式随包打包，确保飞行模式或无网络时零延迟、高质量发声。
-   - `VoiceEngine.speakSequence(List<String> keys)` 支持平滑串联播放句子词块。
-   - 工程内附带可复现音频生成脚本 `tool/generate_audio.sh`（macOS 下基于系统高质量英语语音 `say` + `afconvert` 批量生成占位母语音频，后续可无缝替换为真人儿童配音录音文件而无需改任何代码）。
-2. **第二层：本地 TTS 无缝兜底（`flutter_tts`）**
-   - 当遇到 **Silly Mode** 极长动态组合句或尚未预录的扩展词句时，自动无缝回退至系统本地 `en-US` 语音引擎（`flutter_tts`），保证永远不“哑巴”。
-3. **播放队列互斥保护**
+   - `VoiceEngine.speakSequence(keys, fallbackText)` 支持平滑串联播放句子词块。
+   - 工程内附带可复现音频生成脚本 `tool/generate-audio.mjs`（macOS 下基于系统英语语音 `say` + `afconvert` 批量生成离线母语音频，后续可无缝替换为真人儿童配音录音文件而无需改任何代码）。
+2. **第二层：本地 TTS 无缝兜底（`window.speechSynthesis`）**
+   - 当遇到 **Silly Mode** 极长动态组合句、树屋动态方位句或尚未预录的扩展词句时，自动无缝回退至系统本地 `en-US` 语音引擎（`window.speechSynthesis`），保证永远不“哑巴”。
+3. **首次交互激活与队列互斥保护**
+   - 在首次指针按下（`pointerdown`）时静默解锁 Web Audio 与媒体播放权限（适配 iOS Safari / WKWebView 自动播放策略）。
    - 同一时间仅允许一条主语音播报（新语音自动打断旧语音），避免儿童快速连点导致多个单词叠音混乱。
 
 ### 4.4 本地数据模型与版本化持久化
-`ProgressStore` 将玩家状态以版本化 JSON（`schemaVersion: 1`）写入 `shared_preferences`：
+`ProgressStore` 将玩家状态以版本化 JSON（`schemaVersion: 1`）写入 `localStorage`：
 - `selectedTier`: `1 | 2 | 3`
 - `totalStars`: 整数
 - `parentUnlockAll`: 布尔值（家长门总解锁开关）
 - `sillyModeEnabled`: 布尔值
 - `soundEnabled` / `voiceEnabled`: 音频开关
-- `wordMastery`: `Map<String, MasteryRecord>`（`box`, `correctCount`, `attemptCount`, `nextReviewAt`）
+- `wordMastery`: `Record<string, MasteryRecord>`（`box`, `correctCount`, `attemptCount`, `nextReviewAt`）
 - `unlockedStickers` / `unlockedPets` / `unlockedFurniture`: 已解锁 ID 集合
 - `treehouseLayout`: 已摆放宠物与家具的归一化坐标（`0.0–1.0`，保证同一份树屋布局在手机与 iPad 间切换时不漂移出屏幕）。
 
-### 4.5 三端构建产物与自动化 CI 方案
-- **Android 安装包**：
+### 4.5 本机零门槛调试与三端安装包产出
+- **本机与局域网真机零门槛调试**：
+  - 本机开发执行 `pnpm dev --host`，桌面浏览器 Chrome DevTools 可即时切换三端横屏视口。
+  - 同一 Wi-Fi 下，手机或 iPad 直接打开局域网地址即可真机触控拖拽试玩；配合 `public/manifest.webmanifest`（PWA），iPad Safari 可直接“添加到主屏幕”离线全屏运行。
+- **Android 安装包（Capacitor `@capacitor/android`）**：
   - 最小支持系统：`minSdkVersion 23`（Android 6.0+），目标版本 `targetSdkVersion 35`。
-  - 测试直装包：`flutter build apk --release`（支持 `--split-per-abi` 或通用 APK）。
-  - 商店发布包：`flutter build appbundle --release`（`.aab`）。
-- **iOS & iPadOS 通用安装包（Universal IPA）**：
-  - Xcode 构建配置 `TARGETED_DEVICE_FAMILY = "1,2"`，一次编译产出同时原生适配 iPhone 与 iPad 的安装包。
-  - 构建命令：`flutter build ipa --release`（可配合 TestFlight / Ad-Hoc 签名安装至真实 iPhone 与 iPad 测试）。
+  - 通过 `pnpm build && npx cap sync android` 同步产物，构建测试直装 `.apk` 与商店发布 `.aab`。
+- **iOS & iPadOS 通用安装包（Capacitor `@capacitor/ios`）**：
+  - Xcode 构建配置 `TARGETED_DEVICE_FAMILY = "1,2"`，一次编译产出同时原生适配 iPhone 与 iPad 的 Universal IPA。
+  - 通过 `pnpm build && npx cap sync ios` 同步产物后构建 IPA。
 - **自动化云端打包（GitHub Actions）**：
-  - 配置 `.github/workflows/build.yml`：Ubuntu Runner 构建 Android APK/AAB；macOS Runner 构建 iOS/iPadOS 无签名测试包或配合证书导出签名的 IPA，确保无本地 Xcode 环境时也能稳定产出三端产物。
+  - 配置 `.github/workflows/build.yml`：Ubuntu Runner 构建 Android APK/AAB；macOS Runner 构建 iOS/iPadOS 安装包产物，确保本机无需安装重型原生 SDK 也能稳定产出三端安装包。
 
 ---
 
 ## 5. 错误处理与自动化验证策略
 
 ### 5.1 容错与边界处理
-- **音频缺失或 TTS 不可用**：`VoiceEngine` 捕获资源缺失与平台异常，降级为安静态并维持屏幕气泡/动作动画正常推进，绝不阻塞游戏流程或导致闪退。
-- **本地存档损坏或版本迁移**：`ProgressStore` 反序列化失败时记录日志并安全重置为 `schemaVersion: 1` 的初始存档，防止启动卡死。
-- **拖拽边界越界**：所有可拖拽词块、食物与树屋家具坐标均钳位在 `SafePlayStage` 归一化安全矩形内，防止拖出屏幕外无法找回。
+- **音频缺失或 TTS 不可用**：`VoiceEngine` 与 `SfxEngine` 捕获资源缺失、自动播放受限与平台异常，降级为安静态并维持屏幕气泡/动作动画正常推进，绝不阻塞游戏流程或导致闪退。
+- **本地存档损坏或版本迁移**：`ProgressStore` 反序列化失败或版本不匹配时记录警告并安全重置为 `schemaVersion: 1` 的初始存档，防止启动卡死。
+- **拖拽边界越界**：`usePointerDrag` 将所有可拖拽词块、食物与树屋家具坐标钳位在安全归一化矩形内，防止拖出屏幕外无法找回。
 
 ### 5.2 自动化验证清单
-1. **单元测试（Unit Tests）**：
+1. **单元测试与组件测试（Vitest + `@testing-library/react`）**：
    - `LeitnerScheduler`：验证答对升级箱子、答错退回 Box 1、到期词条优先级排序。
    - `WordTrainValidator`：验证 `is/are` 主谓一致、`a/an` 冠词搭配、介词逻辑及 `Silly Mode` 开关行为。
-   - 解锁逻辑：验证 Stars 里程碑解锁 Island 2、贴纸点亮阈值、家长门 `Unlock All` 覆盖与进度重置。
-   - **Zero-Chinese Guard Test（零中文守卫测试）**：扫描 `assets/curriculum/*.json` 与 `lib/` 下所有暴露给 UI 的字符串常量，断言完全匹配不到任何汉字字符（`[\u4e00-\u9fff]`）。
-2. **三端视口 Widget 测试（Multi-Device Viewport Tests）**：
-   - 在测试中显式模拟三种横屏尺寸并断言**零 `RenderFlex overflow` 报错**且关键交互组件处于安全区以内：
+   - `progressReducer` & `ProgressStore`：验证 Stars 里程碑（12 Stars 解锁 Island 2）、贴纸点亮阈值、家长门 `Unlock All` 覆盖、进度重置及损坏 JSON 恢复。
+   - **Zero-Chinese Guard Test（零中文守卫测试）**：递归扫描 `src/` 与所有课程数据文件，断言绝不包含任何汉字字符（`[\u4e00-\u9fff]`）。
+2. **三端横屏视口测试（Multi-Device Viewport Tests）**：
+   - 在测试中显式模拟三种横屏尺寸并断言核心舞台、HUD 与交互按钮完整渲染且不越界：
      - **Android 手机横屏**：`844 x 390`
-     - **iPhone 刘海/灵动岛横屏**：`852 x 393`（附加左右及底部 `MediaQuery` 安全区边距）
+     - **iPhone 刘海/灵动岛横屏**：`852 x 393`（附加安全区边距）
      - **iPad 4:3 横屏**：`1024 x 768`
-3. **三端工程构建校验**：
-   - 运行 `flutter test`、`flutter analyze`（零警告/零错误）以及对应的 Android / iOS 工程编译检查。
+3. **类型检查与构建校验**：
+   - 运行 `pnpm test`、`npx tsc --noEmit` 与 `pnpm build`，验证零类型错误且静态构建完整产出。
